@@ -140,6 +140,20 @@ export function parseFrontmatter(source: string): RecipeFrontmatter {
   return validateFrontmatter(parseSource(source).toJS() ?? {});
 }
 
+/**
+ * Validate a complete recipe document: a well-formed frontmatter block that
+ * satisfies the contract, followed by anything at all.
+ *
+ * This is the check applied before a whole-document write, so a raw edit can
+ * never commit a file the generator would reject.
+ */
+export function assertValidRecipeDocument(text: string): { source: string; body: string } {
+  const parts = splitRecipeDocument(text);
+  parseFrontmatter(parts.source);
+
+  return { source: parts.source, body: parts.body };
+}
+
 export interface FrontmatterRead {
   frontmatter: RecipeFrontmatter | null;
   view: FrontmatterView | null;

@@ -237,22 +237,118 @@ test('reading a missing recipe is a 404', async (t) => {
 });
 
 test('updating a recipe requires a matching entity tag', async (t) => {
-  const { fixture, server } = await withServer(t, { recipes: { 'a-recipe': '# One\n' } });
+  const one = '---\ntitle: One\n---\n\n## Ingredients\n\n- a\n';
+  const two = '---\ntitle: Two\n---\n\n## Ingredients\n\n- b\n';
+  const { fixture, server } = await withServer(t, { recipes: { 'a-recipe': one } });
 
   const read = await api(server, '/api/recipes/a-recipe');
   const etag = read.headers.get('etag');
   assert.ok(etag);
 
-  const missing = await json(server, '/api/recipes/a-recipe', 'PUT', { text: '# Two\n' });
+  const missing = await json(server, '/api/recipes/a-recipe', 'PUT', { text: two });
   assert.equal(missing.status, 428);
 
-  const stale = await json(server, '/api/recipes/a-recipe', 'PUT', { text: '# Two\n' }, { 'if-match': '"stale"' });
+  const stale = await json(server, '/api/recipes/a-recipe', 'PUT', { text: two }, { 'if-match': '"stale"' });
   assert.equal(stale.status, 412);
-  assert.equal(await readFile(join(fixture.recipesDir, 'a-recipe', 'recipe.md'), 'utf8'), '# One\n');
+  assert.equal(await readFile(recipeFile(fixture, 'a-recipe'), 'utf8'), one);
 
-  const updated = await json(server, '/api/recipes/a-recipe', 'PUT', { text: '# Two\n' }, { 'if-match': etag });
+  const updated = await json(server, '/api/recipes/a-recipe', 'PUT', { text: two }, { 'if-match': etag });
   assert.equal(updated.status, 200);
-  assert.equal(await readFile(join(fixture.recipesDir, 'a-recipe', 'recipe.md'), 'utf8'), '# Two\n');
+  assert.equal(await readFile(recipeFile(fixture, 'a-recipe'), 'utf8'), two);
+});
+
+const BROKEN_RECIPE = '---\ntitle: Broken Recipe\nsurprise: true\n---\n\n## Ingredients\n\n- a\n';
+
+test('a whole-document write is refused when the result would not validate', async (t) => {
+  const { fixture, server } = await withServer(t, { recipes: { 'a-recipe': '# One\n' } });
+  const before = await readFile(join(fixture.recipesDir, 'a-recipe', 'recipe.md'), 'utf8');
+  const etag = (await api(server, '/api/recipes/a-recipe')).headers.get('etag');
+  assert.ok(etag);
+
+  const cases = [
+    // No frontmatter block at all.
+    '## Ingredients\n\n- a\n',
+    // Block never closed.
+    '---\ntitle: X\n\n## Ingredients\n',
+    // Unknown field.
+    '---\ntitle: X\nsurprise: true\n---\n\nbody\n',
+    // Required field missing.
+    '---\ndescription: no title\n---\n\nbody\n',
+    // Invalid value.
+    '---\ntitle: X\nstatus: published\n---\n\nbody\n',
+    // Malformed YAML.
+    '---\ntitle: [unclosed\n---\n\nbody\n',
+  ];
+
+  for (const text of cases) {
+    const response = await json(
+      server,
+      '/api/recipes/a-recipe',
+      'PUT',
+      { text },
+      { 'if-match': etag },
+    );
+    assert.equal(response.status, 422, text);
+  }
+
+  assert.equal(await readFile(join(fixture.recipesDir, 'a-recipe', 'recipe.md'), 'utf8'), before);
+});
+
+test('a broken recipe is repaired through a whole-document write', async (t) => {
+  const { fixture, server } = await withServer(t, { recipes: { 'a-recipe': BROKEN_RECIPE } });
+
+  // Reading must succeed so the file can be fixed.
+  const read = await api(server, '/api/recipes/a-recipe');
+  assert.equal(read.status, 200);
+
+  const detail = (await read.json()) as { frontmatter: unknown; frontmatterError: string; text: string };
+  assert.equal(detail.frontmatter, null);
+  assert.match(detail.frontmatterError, /recipe contract/);
+  assert.equal(detail.text, BROKEN_RECIPE);
+
+  // The structured endpoints cannot operate on it.
+  const patchAttempt = await json(
+    server,
+    '/api/recipes/a-recipe/frontmatter',
+    'PUT',
+    { patch: { title: 'Fixed' } },
+    { 'if-match': read.headers.get('etag') ?? '' },
+  );
+  assert.equal(patchAttempt.status, 422);
+
+  // A whole-document write repairs it.
+  const repaired = BROKEN_RECIPE.replace('surprise: true\n', '');
+  const write = await json(
+    server,
+    '/api/recipes/a-recipe',
+    'PUT',
+    { text: repaired },
+    { 'if-match': read.headers.get('etag') ?? '' },
+  );
+  assert.equal(write.status, 200);
+  assert.equal(await readFile(recipeFile(fixture, 'a-recipe'), 'utf8'), repaired);
+
+  // And it is now structurally editable.
+  const after = await api(server, '/api/recipes/a-recipe');
+  const afterBody = (await after.json()) as { frontmatter: { title: string } | null; frontmatterError: string | null };
+  assert.equal(afterBody.frontmatterError, null);
+  assert.equal(afterBody.frontmatter?.title, 'Broken Recipe');
+});
+
+test('a create that supplies its own text is validated too', async (t) => {
+  const { server } = await withServer(t);
+
+  const bad = await json(server, '/api/recipes', 'POST', {
+    slug: 'supplied-recipe',
+    text: '## Ingredients\n\n- a\n',
+  });
+  assert.equal(bad.status, 422);
+
+  const good = await json(server, '/api/recipes', 'POST', {
+    slug: 'supplied-recipe',
+    text: '---\ntitle: Supplied\n---\n\n## Ingredients\n\n- a\n',
+  });
+  assert.equal(good.status, 201);
 });
 
 test('an update body without text is rejected', async (t) => {
@@ -482,8 +578,8 @@ async function withRichRecipe(t: TestContext): Promise<Harness> {
   return harness;
 }
 
-function recipeFile(fixture: ContentFixture): string {
-  return join(fixture.recipesDir, 'chicken-tikka-masala', 'recipe.md');
+function recipeFile(fixture: ContentFixture, slug = 'chicken-tikka-masala'): string {
+  return join(fixture.recipesDir, slug, 'recipe.md');
 }
 
 test('listing recipes includes parsed frontmatter for each entry', async (t) => {

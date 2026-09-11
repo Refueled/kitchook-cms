@@ -79,7 +79,7 @@ npm run cms -- serve --content-dir ../my-cookbook
 | `GET` | `/api/recipes` | Recipe tree plus anything the manager refuses to interpret. |
 | `POST` | `/api/recipes` | Create a recipe from a slug, with an optional `text` and `status`. |
 | `GET` | `/api/recipes/:slug` | Recipe Markdown, parsed frontmatter, body sections, and image names. |
-| `PUT` | `/api/recipes/:slug` | Replace a recipe's Markdown wholesale. |
+| `PUT` | `/api/recipes/:slug` | Replace a recipe's Markdown wholesale; validated before writing. |
 | `PUT` | `/api/recipes/:slug/frontmatter` | Patch named frontmatter fields. |
 | `PUT` | `/api/recipes/:slug/body` | Patch body sections, keyed by section index. |
 | `DELETE` | `/api/recipes/:slug` | Move a recipe to the manager trash. |
@@ -96,6 +96,11 @@ Every read returns an `ETag`. A write must carry a precondition:
 A write that carries neither is refused with `428 Precondition Required`, so a lost
 update cannot happen by omission. A file that changed underneath the caller is
 refused with `412 Precondition Failed` and left untouched.
+
+Every write is validated before it reaches disk. A frontmatter patch is checked
+against the contract after the patch is applied, a body patch is checked for the
+section's shape, and a whole-document write must parse and satisfy the contract.
+A raw edit therefore cannot commit a file the generator would reject.
 
 ### Request security
 
@@ -144,6 +149,7 @@ The server serves the built assets at the same origin as the API and falls back 
 - Edits the recipe body as structure rather than prose: ingredient groups and items, instruction groups and steps, and notes or variations as lists. Items can be added, removed, and reordered.
 - Creates recipes from a slug, scaffolded with the conventional sections and left as a draft.
 - Uploads and selects images, and warns when the referenced image does not exist.
+- Repairs a recipe whose frontmatter does not parse: the block and the error are shown, and the document is editable in place. The whole file is shown so a missing or malformed delimiter can be fixed too.
 - Soft-deletes to the manager trash.
 
 ### How the body is understood
@@ -163,7 +169,7 @@ A section is only offered as structure when every line matches that shape. A hea
 
 - Slugs cannot be renamed, because the directory name is the published URL.
 - Trash cannot be emptied or permanently deleted, and images cannot be deleted.
-- A recipe whose frontmatter does not parse can be read but not repaired in the interface, because structured editing needs a valid block. The raw text and the parse error are shown.
+- A valid recipe's body and frontmatter cannot be edited as raw Markdown. Raw editing is currently reserved for repair, so the structured controls are always the path taken.
 
 ### Why the diffs stay small
 

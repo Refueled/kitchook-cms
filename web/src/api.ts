@@ -89,6 +89,25 @@ export function createRecipe(
   });
 }
 
+/**
+ * Replace the whole document. This is the repair path for a recipe whose
+ * frontmatter does not parse; the server still refuses anything invalid.
+ */
+export function replaceRecipe(
+  slug: string,
+  text: string,
+  etag: string | null,
+): Promise<Envelope<{ slug: string; text: string }>> {
+  return send(`/api/recipes/${encodeURIComponent(slug)}`, {
+    method: 'PUT',
+    headers: {
+      'content-type': 'application/json',
+      ...(etag === null ? {} : { 'if-match': etag }),
+    },
+    body: JSON.stringify({ text }),
+  });
+}
+
 export function deleteRecipe(slug: string): Promise<Envelope<{ slug: string; trashPath: string }>> {
   return send(`/api/recipes/${encodeURIComponent(slug)}`, { method: 'DELETE' });
 }

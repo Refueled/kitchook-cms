@@ -9,6 +9,7 @@ import {
   imageUrl,
   patchBody,
   patchFrontmatter,
+  replaceRecipe,
   uploadImage,
 } from './api.ts';
 import { buildPatch, toFormState, type RecipeFormState } from './form.ts';
@@ -46,6 +47,7 @@ export default function App() {
   const [initial, setInitial] = useState<RecipeFormState | null>(null);
   const [sections, setSections] = useState<BodySection[] | null>(null);
   const [initialSections, setInitialSections] = useState<BodySection[] | null>(null);
+  const [repairText, setRepairText] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
 
@@ -64,6 +66,7 @@ export default function App() {
     setInitial(state);
     setSections(data.sections);
     setInitialSections(data.sections);
+    setRepairText(data.text);
   }, []);
 
   const openRecipe = useCallback(
@@ -129,12 +132,63 @@ export default function App() {
     return patch;
   }, [sections, initialSections]);
 
+  const frontmatterBroken = detail !== null && detail.frontmatterError !== null;
+
   const frontmatterDirty =
     diff !== null && diff.errors.length === 0 && Object.keys(diff.patch).length > 0;
-  const dirty = frontmatterDirty || Object.keys(bodyPatch).length > 0;
+  const repairDirty =
+    frontmatterBroken && repairText !== null && detail !== null && repairText !== detail.text;
+  const dirty =
+    frontmatterDirty || Object.keys(bodyPatch).length > 0 || repairDirty;
 
   async function save(): Promise<void> {
-    if (selected === null || form === null || initial === null) return;
+    if (selected === null) return;
+
+    // A broken frontmatter block cannot be patched field by field, so this path
+    // writes the whole document after the server validates it. `form` is null
+    // whenever the frontmatter is broken, so the repair branch must be evaluated
+    // before the form guard below.
+    if (frontmatterBroken) {
+      if (!repairDirty || repairText === null) {
+        setNotice({ kind: 'ok', title: 'Nothing to save', detail: null });
+        return;
+      }
+
+      setBusy(true);
+      try {
+        await replaceRecipe(selected, repairText, etag);
+        const fresh = await fetchRecipe(selected);
+        applyDetail(fresh.data, fresh.etag);
+        await refreshList();
+
+        setNotice({
+          kind: 'ok',
+          title: `Repaired ${selected}`,
+          detail: 'The frontmatter validates now, so structured editing is available.',
+        });
+      } catch (error) {
+        if (error instanceof ApiError && error.isStale) {
+          try {
+            const fresh = await fetchRecipe(selected);
+            setEtag(fresh.etag);
+          } catch {
+            // The recipe may have been deleted; the notice below still applies.
+          }
+          setNotice({
+            kind: 'warning',
+            title: 'This recipe changed on disk',
+            detail: 'Your text is still here. Save again to overwrite the newer version, or revert.',
+          });
+        } else {
+          setNotice({ kind: 'error', title: 'Still not valid', detail: messageOf(error) });
+        }
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
+    if (form === null || initial === null) return;
 
     const result = buildPatch(initial, form);
 
@@ -150,7 +204,6 @@ export default function App() {
       setNotice({ kind: 'ok', title: 'Nothing to save', detail: null });
       return;
     }
-
     setBusy(true);
     const written: string[] = [];
 
@@ -284,8 +337,6 @@ export default function App() {
     }
   }
 
-  const frontmatterBroken = detail !== null && detail.frontmatterError !== null;
-
   return (
     <div className="app">
       <header className="app-header">
@@ -397,9 +448,22 @@ export default function App() {
                   </h2>
                   <p className="section__note">{detail.frontmatterError}</p>
                   <p className="section__note">
-                    Structured editing is unavailable until the block parses. Current contents:
+                    Fix the block and save. The whole file is shown, so a malformed or missing
+                    delimiter can be repaired too. Nothing is written unless the result validates
+                    against the same contract the generator enforces.
                   </p>
-                  <pre className="body-preview">{detail.text}</pre>
+                  <div className="field">
+                    <label htmlFor="repair-document">Recipe document</label>
+                    <textarea
+                      id="repair-document"
+                      className="repair-editor"
+                      rows={22}
+                      spellCheck={false}
+                      value={repairText ?? detail.text}
+                      disabled={busy}
+                      onChange={(event) => setRepairText(event.target.value)}
+                    />
+                  </div>
                 </section>
               ) : (
                 form !== null && (

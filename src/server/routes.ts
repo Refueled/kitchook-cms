@@ -9,7 +9,11 @@ import {
   parseInstanceConfig,
   writeInstanceConfig,
 } from '../core/instance-config.ts';
-import { readFrontmatter, type FrontmatterPatch } from '../core/frontmatter.ts';
+import {
+  assertValidRecipeDocument,
+  readFrontmatter,
+  type FrontmatterPatch,
+} from '../core/frontmatter.ts';
 import { parseBody } from '../core/recipe-body.ts';
 import {
   deleteRecipe,
@@ -164,6 +168,9 @@ const ROUTES: Route[] = [
       const status = typeof body.status === 'string' ? body.status : DEFAULT_NEW_RECIPE_STATUS;
       const text = typeof body.text === 'string' ? body.text : scaffoldRecipe(slug, status);
 
+      // The scaffold is generated valid, but a caller may supply its own text.
+      assertValidRecipeDocument(text);
+
       const written = await writeRecipeDocument(paths, slug, text, { expectedEtag: null });
 
       sendJson(
@@ -218,6 +225,11 @@ const ROUTES: Route[] = [
       }
 
       const precondition = readPrecondition(req, { require: true });
+
+      // A whole-document write is the repair path for a file whose frontmatter
+      // does not parse, so it must still reject anything invalid.
+      assertValidRecipeDocument(body.text);
+
       const written = await writeRecipeDocument(paths, slug, body.text, {
         expectedEtag: precondition.expectedEtag,
       });

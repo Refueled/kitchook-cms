@@ -556,6 +556,19 @@ button {
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
 }
 
+.repair-editor {
+  width: 100%;
+  min-height: 22rem;
+  padding: 0.8rem;
+  border: 2px solid var(--ink);
+  background: var(--paper);
+  color: inherit;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 0.82rem;
+  line-height: 1.55;
+  tab-size: 2;
+}
+
 .body-preview {
   margin: 0;
   padding: 0.8rem;
