@@ -1,0 +1,127 @@
+import type { CookbookInfo, FrontmatterView, RecipeDetail, RecipeList } from './types.ts';
+
+/**
+ * Every mutating request must carry this header. A cross-site form cannot set
+ * custom headers, so it is what the server uses to tell the manager's own
+ * interface apart from a hostile page.
+ */
+const PROOF_HEADER = 'x-kitchook-cms';
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+  }
+
+  /** Another editor changed the file after it was loaded. */
+  get isStale(): boolean {
+    return this.status === 412;
+  }
+}
+
+export interface Envelope<T> {
+  data: T;
+  /** Entity tag returned by the server, replayed on the next write. */
+  etag: string | null;
+}
+
+async function send<T>(path: string, init: RequestInit = {}): Promise<Envelope<T>> {
+  const headers = new Headers(init.headers);
+  headers.set(PROOF_HEADER, '1');
+
+  const response = await fetch(path, { ...init, headers });
+  const etag = response.headers.get('etag');
+  const text = await response.text();
+
+  let payload: unknown = null;
+  if (text !== '') {
+    try {
+      payload = JSON.parse(text);
+    } catch {
+      payload = null;
+    }
+  }
+
+  if (!response.ok) {
+    const error = (payload as { error?: { code?: string; message?: string } } | null)?.error;
+    throw new ApiError(
+      response.status,
+      error?.code ?? 'UNKNOWN',
+      error?.message ?? `Request failed with status ${response.status}.`,
+    );
+  }
+
+  return { data: payload as T, etag };
+}
+
+export function fetchInfo(): Promise<Envelope<CookbookInfo>> {
+  return send<CookbookInfo>('/api/health');
+}
+
+export function fetchRecipes(): Promise<Envelope<RecipeList>> {
+  return send<RecipeList>('/api/recipes');
+}
+
+export function fetchRecipe(slug: string): Promise<Envelope<RecipeDetail>> {
+  return send<RecipeDetail>(`/api/recipes/${encodeURIComponent(slug)}`);
+}
+
+export function createRecipe(
+  slug: string,
+  status: string,
+): Promise<Envelope<{ slug: string; text: string }>> {
+  return send('/api/recipes', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ slug, status }),
+  });
+}
+
+export function deleteRecipe(slug: string): Promise<Envelope<{ slug: string; trashPath: string }>> {
+  return send(`/api/recipes/${encodeURIComponent(slug)}`, { method: 'DELETE' });
+}
+
+export interface PatchResult {
+  slug: string;
+  frontmatter: FrontmatterView;
+  changed: boolean;
+}
+
+export function patchFrontmatter(
+  slug: string,
+  patch: Record<string, unknown>,
+  etag: string | null,
+): Promise<Envelope<PatchResult>> {
+  return send<PatchResult>(`/api/recipes/${encodeURIComponent(slug)}/frontmatter`, {
+    method: 'PUT',
+    headers: {
+      'content-type': 'application/json',
+      ...(etag === null ? {} : { 'if-match': etag }),
+    },
+    body: JSON.stringify({ patch }),
+  });
+}
+
+export async function uploadImage(slug: string, file: File): Promise<string> {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+
+  const { data } = await send<{ name: string; size: number }>(
+    `/api/recipes/${encodeURIComponent(slug)}/images?name=${encodeURIComponent(file.name)}`,
+    {
+      method: 'POST',
+      headers: { 'content-type': file.type === '' ? 'application/octet-stream' : file.type },
+      body: bytes,
+    },
+  );
+
+  return data.name;
+}
+
+export function imageUrl(slug: string, name: string): string {
+  return `/api/recipes/${encodeURIComponent(slug)}/images/${encodeURIComponent(name)}`;
+}

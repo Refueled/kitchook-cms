@@ -1,0 +1,19 @@
+/** Dependency and build output */
+node_modules/
+dist/
+
+/** Environment files */
+.env
+.env.*
+!.env.example
+
+/** Logs */
+npm-debug.log*
+*.log
+
+/** Operating systems and editors */
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.swo

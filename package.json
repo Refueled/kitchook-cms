@@ -1,0 +1,33 @@
+{
+  "name": "@kitchook/cms",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Local-first content manager for KitchooK! cookbooks. Edit Markdown recipes in a local content directory with no server, database, or hosting.",
+  "license": "MIT",
+  "type": "module",
+  "homepage": "https://kitchook.com",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Refueled/kitchook-cms.git"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "cms": "node --experimental-strip-types src/cli.ts",
+    "test": "node --experimental-strip-types --test tests/*.test.ts && npm --prefix web test",
+    "check": "tsc --noEmit",
+    "ui:dev": "npm --prefix web run dev",
+    "ui:build": "npm --prefix web run build",
+    "ui:check": "npm --prefix web run check"
+  },
+  "dependencies": {
+    "@kitchook/recipe-schema": "0.1.0",
+    "yaml": "2.9.0",
+    "zod": "4.6.2"
+  },
+  "devDependencies": {
+    "@types/node": "24.13.4",
+    "typescript": "7.0.2"
+  }
+}

@@ -1,0 +1,265 @@
+import { mkdir, readdir, rename, stat } from 'node:fs/promises';
+import { join } from 'node:path';
+import { isValidRecipeSlug } from '@kitchook/recipe-schema';
+import { CmsError } from './errors.ts';
+import {
+  RECIPE_DOCUMENT_NAME,
+  assertImageFileName,
+  assertValidSlug,
+  assertWritable,
+} from './paths.ts';
+import {
+  readTextFileSnapshot,
+  writeBinaryFile,
+  writeTextFile,
+  assertUnchanged,
+  type FileSnapshot,
+  type TextFileSnapshot,
+  type WriteOptions,
+} from './file-store.ts';
+import {
+  applyFrontmatterPatch,
+  joinRecipeDocument,
+  parseFrontmatter,
+  readFrontmatter,
+  splitRecipeDocument,
+  toFrontmatterView,
+  type FrontmatterPatch,
+  type FrontmatterView,
+} from './frontmatter.ts';
+import type { ContentPaths } from './content-dir.ts';
+
+const IMAGE_EXTENSION = /\.(?:avif|gif|jpe?g|png|webp)$/i;
+
+export interface RecipeDirectoryEntry {
+  slug: string;
+  validSlug: boolean;
+  hasDocument: boolean;
+  images: string[];
+  /** Parsed frontmatter, or `null` when there is no document or it is invalid. */
+  frontmatter: FrontmatterView | null;
+  /** Why the frontmatter could not be read, when applicable. */
+  frontmatterError: string | null;
+}
+
+/** Something in `recipes/` the manager refuses to interpret. */
+export interface RecipeTreeProblem {
+  path: string;
+  reason: string;
+}
+
+export interface RecipeTree {
+  entries: RecipeDirectoryEntry[];
+  problems: RecipeTreeProblem[];
+}
+
+export function isImageFileName(name: string): boolean {
+  return IMAGE_EXTENSION.test(name);
+}
+
+/** Recipe directory for a slug that has already been validated by the caller. */
+function directoryFor(paths: ContentPaths, name: string): string {
+  return join(paths.recipesDir, name);
+}
+
+export function recipeDirectory(paths: ContentPaths, slug: string): string {
+  return directoryFor(paths, assertValidSlug(slug));
+}
+
+export function recipeDocumentPath(paths: ContentPaths, slug: string): string {
+  return join(recipeDirectory(paths, slug), RECIPE_DOCUMENT_NAME);
+}
+
+export function recipeImagePath(paths: ContentPaths, slug: string, fileName: string): string {
+  return join(recipeDirectory(paths, slug), assertImageFileName(fileName));
+}
+
+/**
+ * Read the recipe tree without throwing on oddities, so a dashboard can show
+ * exactly what the generator would object to. Symbolic links are reported
+ * rather than followed: the build may resolve them, but the manager never
+ * writes through one.
+ */
+export async function inspectRecipeTree(paths: ContentPaths): Promise<RecipeTree> {
+  const entries: RecipeDirectoryEntry[] = [];
+  const problems: RecipeTreeProblem[] = [];
+  const top = await readdir(paths.recipesDir, { withFileTypes: true });
+
+  for (const entry of top) {
+    const path = join(paths.recipesDir, entry.name);
+
+    if (entry.isSymbolicLink()) {
+      problems.push({ path, reason: 'Symbolic links are not followed.' });
+      continue;
+    }
+
+    if (!entry.isDirectory()) {
+      problems.push({ path, reason: `Only directories belong directly in recipes/.` });
+      continue;
+    }
+
+    if (entry.name.startsWith('.')) continue;
+
+    const contents = await readdir(path, { withFileTypes: true });
+    const files = contents.filter((child) => child.isFile()).map((child) => child.name);
+    const hasDocument = files.includes(RECIPE_DOCUMENT_NAME);
+
+    // One unreadable recipe must not break the whole listing, so the failure is
+    // reported per entry and the dashboard can surface it on that card.
+    let frontmatter: FrontmatterView | null = null;
+    let frontmatterError: string | null = null;
+
+    if (hasDocument) {
+      const document = await readTextFileSnapshot(join(path, RECIPE_DOCUMENT_NAME));
+      const read = readFrontmatter(document.text ?? '');
+      frontmatter = read.view;
+      frontmatterError = read.error;
+    }
+
+    entries.push({
+      slug: entry.name,
+      validSlug: isValidRecipeSlug(entry.name),
+      hasDocument,
+      images: files.filter(isImageFileName).sort(),
+      frontmatter,
+      frontmatterError,
+    });
+  }
+
+  entries.sort((left, right) => left.slug.localeCompare(right.slug, 'en'));
+
+  return { entries, problems };
+}
+
+/** Image file names already present in a recipe directory, sorted. */export async function listRecipeImages(paths: ContentPaths, slug: string): Promise<string[]> {
+  const contents = await readdir(recipeDirectory(paths, slug), { withFileTypes: true });
+
+  return contents
+    .filter((entry) => entry.isFile() && isImageFileName(entry.name))
+    .map((entry) => entry.name)
+    .sort();
+}
+
+export async function readRecipeDocument(
+  paths: ContentPaths,
+  slug: string,
+): Promise<TextFileSnapshot> {
+  const path = recipeDocumentPath(paths, slug);
+  const snapshot = await readTextFileSnapshot(path);
+
+  if (!snapshot.exists || snapshot.text === null) {
+    throw new CmsError('NOT_FOUND', `Recipe "${slug}" has no ${RECIPE_DOCUMENT_NAME}.`);
+  }
+
+  return snapshot;
+}
+
+/**
+ * Write `recipe.md`. `options.expectedEtag` of `null` creates a new recipe and
+ * fails if one already exists; passing the etag from a prior read updates it
+ * and fails if anything changed in the meantime. A missing recipe directory is
+ * created, which is how a new recipe comes into being.
+ */
+export async function writeRecipeDocument(
+  paths: ContentPaths,
+  slug: string,
+  text: string,
+  options: WriteOptions,
+): Promise<TextFileSnapshot> {
+  return writeTextFile(paths.root, recipeDocumentPath(paths, slug), text, options);
+}
+
+export interface PatchedFrontmatter {
+  slug: string;
+  frontmatter: FrontmatterView;
+  etag: string | null;
+  /** False when the patch changed nothing, in which case the file was not rewritten. */
+  changed: boolean;
+}
+
+/**
+ * Apply a frontmatter patch while preserving everything the patch does not
+ * mention.
+ *
+ * The body, the delimiters, untouched keys, and any comments or quoting in the
+ * YAML block all survive, because the patch is applied through the document API
+ * rather than re-serializing a plain object. A patch that changes nothing is
+ * detected and skipped entirely, so an accidental save leaves no diff and does
+ * not even update the file's timestamp.
+ */
+export async function patchRecipeFrontmatter(
+  paths: ContentPaths,
+  slug: string,
+  patch: FrontmatterPatch,
+  expectedEtag: string | null,
+): Promise<PatchedFrontmatter> {
+  const path = recipeDocumentPath(paths, slug);
+  const current = await readTextFileSnapshot(path);
+
+  if (!current.exists || current.text === null) {
+    throw new CmsError('NOT_FOUND', `Recipe "${slug}" has no ${RECIPE_DOCUMENT_NAME}.`);
+  }
+
+  // Checked here for a clear error, and again inside the write so a change
+  // arriving mid-request still loses.
+  assertUnchanged(current, expectedEtag);
+
+  const parts = splitRecipeDocument(current.text);
+  const source = applyFrontmatterPatch(parts.source, patch);
+  const frontmatter = toFrontmatterView(parseFrontmatter(source));
+
+  if (source === parts.source) {
+    return { slug, frontmatter, etag: current.etag, changed: false };
+  }
+
+  const written = await writeTextFile(
+    paths.root,
+    path,
+    joinRecipeDocument(parts.prefix, source, parts.suffix),
+    { expectedEtag },
+  );
+
+  return { slug, frontmatter, etag: written.etag, changed: true };
+}
+
+export async function writeRecipeImage(
+  paths: ContentPaths,
+  slug: string,
+  fileName: string,
+  data: Uint8Array,
+  options: WriteOptions,
+): Promise<FileSnapshot> {
+  return writeBinaryFile(paths.root, recipeImagePath(paths, slug, fileName), data, options);
+}
+
+/**
+ * Soft delete: move the whole recipe directory into the manager's own state
+ * directory rather than removing it. Git remains the real safety net, but an
+ * uncommitted recipe is still recoverable from here.
+ */
+export async function deleteRecipe(
+  paths: ContentPaths,
+  slug: string,
+): Promise<{ slug: string; trashPath: string }> {
+  const directory = recipeDirectory(paths, slug);
+
+  let stats;
+  try {
+    stats = await stat(directory);
+  } catch (error) {
+    throw new CmsError('NOT_FOUND', `Recipe "${slug}" does not exist.`, { cause: error });
+  }
+
+  if (!stats.isDirectory()) {
+    throw new CmsError('NOT_FOUND', `Recipe "${slug}" is not a directory.`);
+  }
+
+  const trashName = `${slug}-${new Date().toISOString().replace(/[:.]/g, '-')}`;
+  const trashPath = join(paths.trashDir, trashName);
+
+  assertWritable(paths.root, trashPath);
+  await mkdir(paths.trashDir, { recursive: true });
+  await rename(directory, trashPath);
+
+  return { slug, trashPath };
+}

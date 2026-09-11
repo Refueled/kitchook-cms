@@ -1,0 +1,666 @@
+import assert from 'node:assert/strict';
+import test, { type TestContext } from 'node:test';
+import { request as httpRequest } from 'node:http';
+import { readFile, readdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { startServer, type RunningServer } from '../src/server/server.ts';
+import { createContentDirectory, type ContentFixture, type FixtureOptions } from './fixtures.ts';
+
+interface Harness {
+  fixture: ContentFixture;
+  server: RunningServer;
+}
+
+async function withServer(
+  t: TestContext,
+  fixtureOptions: FixtureOptions = {},
+): Promise<Harness> {
+  const fixture = await createContentDirectory(fixtureOptions);
+  t.after(() => fixture.cleanup());
+
+  const server = await startServer({ contentDir: fixture.root, port: 0 });
+  t.after(() => server.close());
+
+  return { fixture, server };
+}
+
+/** A request from the manager's own interface: correct Host, plus the proof header. */
+function api(server: RunningServer, path: string, init: RequestInit = {}): Promise<Response> {
+  const headers = new Headers(init.headers);
+  headers.set('x-kitchook-cms', '1');
+  return fetch(new URL(path, server.origin), { ...init, headers });
+}
+
+function json(server: RunningServer, path: string, method: string, body: unknown, headers: Record<string, string> = {}): Promise<Response> {
+  return api(server, path, {
+    method,
+    headers: { 'content-type': 'application/json', ...headers },
+    body: JSON.stringify(body),
+  });
+}
+
+/** Raw socket request so forbidden headers such as Host can be forged. */
+function raw(
+  server: RunningServer,
+  options: { method?: string; path?: string; headers?: Record<string, string> } = {},
+): Promise<{ status: number; body: string }> {
+  return new Promise((resolve, reject) => {
+    const req = httpRequest(
+      {
+        host: server.host,
+        port: server.port,
+        method: options.method ?? 'GET',
+        path: options.path ?? '/',
+        headers: options.headers ?? {},
+      },
+      (res) => {
+        let body = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk) => {
+          body += chunk;
+        });
+        res.on('end', () => resolve({ status: res.statusCode ?? 0, body }));
+      },
+    );
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+async function errorOf(response: Response): Promise<{ code: string; message: string }> {
+  const body = (await response.json()) as { error: { code: string; message: string } };
+  return body.error;
+}
+
+test('health reports the content directory and title', async (t) => {
+  const { fixture, server } = await withServer(t);
+
+  const response = await api(server, '/api/health');
+  assert.equal(response.status, 200);
+
+  const body = (await response.json()) as { ok: boolean; contentDir: string; title: string };
+  assert.equal(body.ok, true);
+  assert.equal(body.contentDir, fixture.root);
+  assert.equal(body.title, 'Test Cookbook');
+});
+
+test('the configuration round-trips with entity tag preconditions', async (t) => {
+  const { fixture, server } = await withServer(t);
+
+  const read = await api(server, '/api/config');
+  assert.equal(read.status, 200);
+  const etag = read.headers.get('etag');
+  assert.ok(etag);
+
+  const unchanged = await api(server, '/api/config', { headers: { 'if-none-match': etag } });
+  assert.equal(unchanged.status, 304);
+
+  const updated = await json(
+    server,
+    '/api/config',
+    'PUT',
+    { config: { title: 'Renamed', description: 'Still a fixture.', canonicalOrigin: 'https://recipes.example.com/' } },
+    { 'if-match': etag },
+  );
+  assert.equal(updated.status, 200);
+  assert.notEqual(updated.headers.get('etag'), etag);
+
+  const onDisk = JSON.parse(await readFile(fixture.configFile, 'utf8')) as Record<string, unknown>;
+  assert.deepEqual(onDisk, {
+    title: 'Renamed',
+    description: 'Still a fixture.',
+    canonicalOrigin: 'https://recipes.example.com',
+  });
+});
+
+test('a configuration write without a precondition is refused', async (t) => {
+  const { server } = await withServer(t);
+
+  const response = await json(server, '/api/config', 'PUT', {
+    config: { title: 'A', description: 'B' },
+  });
+
+  assert.equal(response.status, 428);
+  assert.equal((await errorOf(response)).code, 'PRECONDITION_REQUIRED');
+});
+
+test('a configuration write with a stale entity tag is refused and changes nothing', async (t) => {
+  const { fixture, server } = await withServer(t);
+  const before = await readFile(fixture.configFile, 'utf8');
+
+  const response = await json(
+    server,
+    '/api/config',
+    'PUT',
+    { config: { title: 'A', description: 'B' } },
+    { 'if-match': '"not-the-real-etag"' },
+  );
+
+  assert.equal(response.status, 412);
+  assert.equal((await errorOf(response)).code, 'CONFLICT');
+  assert.equal(await readFile(fixture.configFile, 'utf8'), before);
+});
+
+test('an invalid configuration is rejected before it reaches disk', async (t) => {
+  const { fixture, server } = await withServer(t);
+  const read = await api(server, '/api/config');
+  const etag = read.headers.get('etag');
+  assert.ok(etag);
+  const before = await readFile(fixture.configFile, 'utf8');
+
+  const unknownField = await json(
+    server,
+    '/api/config',
+    'PUT',
+    { config: { title: 'A', description: 'B', extra: true } },
+    { 'if-match': etag },
+  );
+  assert.equal(unknownField.status, 422);
+  assert.equal((await errorOf(unknownField)).code, 'VALIDATION_FAILED');
+
+  const badOrigin = await json(
+    server,
+    '/api/config',
+    'PUT',
+    { config: { title: 'A', description: 'B', canonicalOrigin: 'https://example.com/path' } },
+    { 'if-match': etag },
+  );
+  assert.equal(badOrigin.status, 422);
+
+  assert.equal(await readFile(fixture.configFile, 'utf8'), before);
+});
+
+test('listing recipes reports entries and problems', async (t) => {
+  const { server } = await withServer(t, {
+    recipes: { 'good-one': '# Good\n', 'Bad-Slug': '# Bad\n' },
+  });
+
+  const response = await api(server, '/api/recipes');
+  assert.equal(response.status, 200);
+
+  const body = (await response.json()) as {
+    recipes: Array<{ slug: string; validSlug: boolean; hasDocument: boolean }>;
+    problems: unknown[];
+  };
+
+  assert.equal(body.recipes.length, 2);
+  assert.equal(body.recipes.find((entry) => entry.slug === 'good-one')?.validSlug, true);
+  assert.equal(body.recipes.find((entry) => entry.slug === 'Bad-Slug')?.validSlug, false);
+  assert.deepEqual(body.problems, []);
+});
+
+test('creating a recipe scaffolds a draft and refuses a duplicate', async (t) => {
+  const { fixture, server } = await withServer(t);
+
+  const created = await json(server, '/api/recipes', 'POST', { slug: 'garlic-butter-pasta' });
+  assert.equal(created.status, 201);
+  assert.equal(created.headers.get('location'), '/api/recipes/garlic-butter-pasta');
+  assert.ok(created.headers.get('etag'));
+
+  const text = await readFile(join(fixture.recipesDir, 'garlic-butter-pasta', 'recipe.md'), 'utf8');
+  assert.match(text, /title: "Garlic Butter Pasta"/);
+  assert.match(text, /status: draft/);
+  assert.match(text, /## Ingredients/);
+
+  const duplicate = await json(server, '/api/recipes', 'POST', { slug: 'garlic-butter-pasta' });
+  assert.equal(duplicate.status, 409);
+  assert.equal((await errorOf(duplicate)).code, 'ALREADY_EXISTS');
+});
+
+test('creating a recipe rejects an invalid slug', async (t) => {
+  const { server } = await withServer(t);
+
+  const response = await json(server, '/api/recipes', 'POST', { slug: '../escape' });
+  assert.equal(response.status, 400);
+  assert.equal((await errorOf(response)).code, 'SLUG_INVALID');
+});
+
+test('reading a recipe returns its text, images, and entity tag', async (t) => {
+  const { fixture, server } = await withServer(t, { recipes: { 'a-recipe': '# A\n' } });
+  await fixture.writeRecipe('a-recipe', 'binary', 'hero.png');
+
+  const response = await api(server, '/api/recipes/a-recipe');
+  assert.equal(response.status, 200);
+  assert.ok(response.headers.get('etag'));
+
+  const body = (await response.json()) as { slug: string; text: string; images: string[] };
+  assert.equal(body.text, '# A\n');
+  assert.deepEqual(body.images, ['hero.png']);
+});
+
+test('reading a missing recipe is a 404', async (t) => {
+  const { server } = await withServer(t);
+
+  const response = await api(server, '/api/recipes/absent-recipe');
+  assert.equal(response.status, 404);
+  assert.equal((await errorOf(response)).code, 'NOT_FOUND');
+});
+
+test('updating a recipe requires a matching entity tag', async (t) => {
+  const { fixture, server } = await withServer(t, { recipes: { 'a-recipe': '# One\n' } });
+
+  const read = await api(server, '/api/recipes/a-recipe');
+  const etag = read.headers.get('etag');
+  assert.ok(etag);
+
+  const missing = await json(server, '/api/recipes/a-recipe', 'PUT', { text: '# Two\n' });
+  assert.equal(missing.status, 428);
+
+  const stale = await json(server, '/api/recipes/a-recipe', 'PUT', { text: '# Two\n' }, { 'if-match': '"stale"' });
+  assert.equal(stale.status, 412);
+  assert.equal(await readFile(join(fixture.recipesDir, 'a-recipe', 'recipe.md'), 'utf8'), '# One\n');
+
+  const updated = await json(server, '/api/recipes/a-recipe', 'PUT', { text: '# Two\n' }, { 'if-match': etag });
+  assert.equal(updated.status, 200);
+  assert.equal(await readFile(join(fixture.recipesDir, 'a-recipe', 'recipe.md'), 'utf8'), '# Two\n');
+});
+
+test('an update body without text is rejected', async (t) => {
+  const { server } = await withServer(t, { recipes: { 'a-recipe': '# One\n' } });
+  const etag = (await api(server, '/api/recipes/a-recipe')).headers.get('etag');
+  assert.ok(etag);
+
+  const response = await json(server, '/api/recipes/a-recipe', 'PUT', { body: 'nope' }, { 'if-match': etag });
+  assert.equal(response.status, 400);
+  assert.equal((await errorOf(response)).code, 'INVALID_BODY');
+});
+
+test('deleting a recipe moves it to the manager trash', async (t) => {
+  const { fixture, server } = await withServer(t, { recipes: { doomed: '# Doomed\n' } });
+
+  const response = await api(server, '/api/recipes/doomed', { method: 'DELETE' });
+  assert.equal(response.status, 200);
+
+  const body = (await response.json()) as { slug: string; trashPath: string };
+  assert.equal(body.slug, 'doomed');
+  assert.ok(body.trashPath.includes('.kitchook-cms'));
+
+  const remaining = await readdir(fixture.recipesDir);
+  assert.deepEqual(remaining, []);
+  assert.equal(await readFile(join(body.trashPath, 'recipe.md'), 'utf8'), '# Doomed\n');
+});
+
+test('deleting a missing recipe is a 404', async (t) => {
+  const { server } = await withServer(t);
+
+  const response = await api(server, '/api/recipes/absent-recipe', { method: 'DELETE' });
+  assert.equal(response.status, 404);
+});
+
+test('an image uploads once and can be replaced with its entity tag', async (t) => {
+  const { server } = await withServer(t, { recipes: { 'a-recipe': '# A\n' } });
+  const first = new Uint8Array([1, 2, 3, 4]);
+
+  const created = await api(server, '/api/recipes/a-recipe/images?name=hero.png', {
+    method: 'POST',
+    headers: { 'content-type': 'image/png' },
+    body: first,
+  });
+  assert.equal(created.status, 201);
+  const etag = created.headers.get('etag');
+  assert.ok(etag);
+
+  const duplicate = await api(server, '/api/recipes/a-recipe/images?name=hero.png', {
+    method: 'POST',
+    headers: { 'content-type': 'image/png' },
+    body: new Uint8Array([9]),
+  });
+  assert.equal(duplicate.status, 409);
+
+  const replaced = await api(server, '/api/recipes/a-recipe/images?name=hero.png', {
+    method: 'POST',
+    headers: { 'content-type': 'image/png', 'if-match': etag },
+    body: new Uint8Array([5, 6]),
+  });
+  assert.equal(replaced.status, 201);
+});
+
+test('an uploaded image is served with its content type and supports revalidation', async (t) => {
+  const { server } = await withServer(t, { recipes: { 'a-recipe': '# A\n' } });
+  const bytes = new Uint8Array([137, 80, 78, 71]);
+
+  await api(server, '/api/recipes/a-recipe/images?name=hero.png', {
+    method: 'POST',
+    headers: { 'content-type': 'image/png' },
+    body: bytes,
+  });
+
+  const served = await api(server, '/api/recipes/a-recipe/images/hero.png');
+  assert.equal(served.status, 200);
+  assert.equal(served.headers.get('content-type'), 'image/png');
+  assert.deepEqual([...new Uint8Array(await served.arrayBuffer())], [...bytes]);
+
+  const etag = served.headers.get('etag');
+  assert.ok(etag);
+
+  const revalidated = await api(server, '/api/recipes/a-recipe/images/hero.png', {
+    headers: { 'if-none-match': etag },
+  });
+  assert.equal(revalidated.status, 304);
+});
+
+test('an unsupported image name is rejected', async (t) => {
+  const { server } = await withServer(t, { recipes: { 'a-recipe': '# A\n' } });
+
+  const response = await api(server, '/api/recipes/a-recipe/images?name=payload.svg', {
+    method: 'POST',
+    headers: { 'content-type': 'image/svg+xml' },
+    body: new Uint8Array([1]),
+  });
+
+  assert.equal(response.status, 400);
+  assert.equal((await errorOf(response)).code, 'FILENAME_INVALID');
+});
+
+test('mutating requests without the proof header are refused', async (t) => {
+  const { server } = await withServer(t);
+
+  const response = await fetch(new URL('/api/recipes', server.origin), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ slug: 'sneaky-recipe' }),
+  });
+
+  assert.equal(response.status, 403);
+  assert.equal((await errorOf(response)).code, 'MISSING_REQUEST_HEADER');
+});
+
+test('a forged Host header is refused, blocking DNS rebinding', async (t) => {
+  const { server } = await withServer(t);
+
+  const forged = await raw(server, { path: '/api/recipes', headers: { host: 'evil.example' } });
+  assert.equal(forged.status, 403);
+  assert.match(forged.body, /HOST_NOT_ALLOWED/);
+
+  const legitimate = await raw(server, {
+    path: '/api/recipes',
+    headers: { host: `127.0.0.1:${server.port}` },
+  });
+  assert.equal(legitimate.status, 200);
+});
+
+test('a mutating request from a foreign origin is refused', async (t) => {
+  const { server } = await withServer(t);
+
+  const response = await raw(server, {
+    method: 'DELETE',
+    path: '/api/recipes/anything',
+    headers: {
+      host: `127.0.0.1:${server.port}`,
+      origin: 'https://evil.example',
+      'x-kitchook-cms': '1',
+    },
+  });
+
+  assert.equal(response.status, 403);
+  assert.match(response.body, /ORIGIN_NOT_ALLOWED/);
+});
+
+test('malformed and oversized bodies are rejected', async (t) => {
+  const { server } = await withServer(t);
+
+  const malformed = await api(server, '/api/recipes', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: '{ not json',
+  });
+  assert.equal(malformed.status, 400);
+  assert.equal((await errorOf(malformed)).code, 'INVALID_JSON');
+
+  const wrongType = await api(server, '/api/recipes', {
+    method: 'POST',
+    headers: { 'content-type': 'text/plain' },
+    body: 'slug=x',
+  });
+  assert.equal(wrongType.status, 415);
+
+  const oversized = await api(server, '/api/recipes', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ slug: 'big', text: 'x'.repeat(1_000_001) }),
+  });
+  assert.equal(oversized.status, 413);
+  assert.equal((await errorOf(oversized)).code, 'BODY_TOO_LARGE');
+});
+
+test('unknown routes and unsupported methods are reported distinctly', async (t) => {
+  const { server } = await withServer(t);
+
+  const missing = await api(server, '/api/nothing-here');
+  assert.equal(missing.status, 404);
+  assert.equal((await errorOf(missing)).code, 'ROUTE_NOT_FOUND');
+
+  const wrongMethod = await api(server, '/api/recipes', { method: 'PATCH' });
+  assert.equal(wrongMethod.status, 405);
+  assert.match(wrongMethod.headers.get('allow') ?? '', /GET/);
+  assert.match(wrongMethod.headers.get('allow') ?? '', /POST/);
+});
+
+test('serving an image that links outside the collection is refused', async (t) => {
+  const { fixture, server } = await withServer(t, { recipes: { 'a-recipe': '# A\n' } });
+  const outside = await createContentDirectory();
+  t.after(() => outside.cleanup());
+
+  const { symlink, rm, writeFile } = await import('node:fs/promises');
+  const link = join(fixture.recipesDir, 'a-recipe', 'hero.png');
+  await writeFile(join(outside.root, 'secret.png'), 'secret');
+  await rm(link).catch(() => undefined);
+  await symlink(join(outside.root, 'secret.png'), link);
+
+  const response = await api(server, '/api/recipes/a-recipe/images/hero.png');
+  assert.equal(response.status, 403);
+});
+
+const RICH_RECIPE = [
+  '---',
+  'title: Chicken Tikka Masala',
+  'description: Creamy tomato-based chicken curry for a comforting weeknight dinner.',
+  '# keep this comment',
+  'tags:',
+  '  - chicken',
+  '  - curry',
+  'prep_minutes: 20',
+  'favorite: true',
+  'image: hero.jpg',
+  'created: 2026-03-01',
+  'status: active',
+  '---',
+  '',
+  '## Ingredients',
+  '',
+  '- 2 lb chicken thighs',
+  '',
+  '## Instructions',
+  '',
+  '1. Cook it.',
+  '',
+].join('\n');
+
+async function withRichRecipe(t: TestContext): Promise<Harness> {
+  const harness = await withServer(t, { recipes: { 'chicken-tikka-masala': RICH_RECIPE } });
+  await harness.fixture.writeRecipe('chicken-tikka-masala', 'binary', 'hero.jpg');
+  return harness;
+}
+
+function recipeFile(fixture: ContentFixture): string {
+  return join(fixture.recipesDir, 'chicken-tikka-masala', 'recipe.md');
+}
+
+test('listing recipes includes parsed frontmatter for each entry', async (t) => {
+  const { server } = await withRichRecipe(t);
+
+  const body = (await (await api(server, '/api/recipes')).json()) as {
+    recipes: Array<{ slug: string; frontmatter: { title: string; tags: string[] } | null; frontmatterError: string | null }>;
+  };
+
+  const entry = body.recipes[0];
+  assert.ok(entry);
+  assert.equal(entry.frontmatter?.title, 'Chicken Tikka Masala');
+  assert.deepEqual(entry.frontmatter?.tags, ['chicken', 'curry']);
+  assert.equal(entry.frontmatterError, null);
+});
+
+test('reading a recipe returns frontmatter and the body separately', async (t) => {
+  const { server } = await withRichRecipe(t);
+
+  const response = await api(server, '/api/recipes/chicken-tikka-masala');
+  assert.equal(response.status, 200);
+
+  const body = (await response.json()) as {
+    frontmatter: { title: string; prep_minutes: number; image: string; created: string };
+    frontmatterError: string | null;
+    body: string;
+    text: string;
+  };
+
+  assert.equal(body.frontmatter.title, 'Chicken Tikka Masala');
+  assert.equal(body.frontmatter.prep_minutes, 20);
+  assert.equal(body.frontmatter.image, 'hero.jpg');
+  assert.equal(body.frontmatter.created, '2026-03-01');
+  assert.equal(body.frontmatterError, null);
+  assert.match(body.body, /## Ingredients/);
+  assert.doesNotMatch(body.body, /title:/);
+  assert.match(body.text, /^---/);
+});
+
+test('a recipe with broken frontmatter is still readable so it can be repaired', async (t) => {
+  const broken = '---\ntitle: X\nsurprise: true\n---\n\n## Ingredients\n';
+  const { server } = await withServer(t, { recipes: { 'a-recipe': broken } });
+
+  const response = await api(server, '/api/recipes/a-recipe');
+  assert.equal(response.status, 200);
+
+  const body = (await response.json()) as { frontmatter: unknown; frontmatterError: string; text: string };
+  assert.equal(body.frontmatter, null);
+  assert.match(body.frontmatterError, /recipe contract/);
+  assert.equal(body.text, broken);
+});
+
+test('a frontmatter patch updates fields and preserves the rest of the file', async (t) => {
+  const { fixture, server } = await withRichRecipe(t);
+
+  const read = await api(server, '/api/recipes/chicken-tikka-masala');
+  const etag = read.headers.get('etag');
+  assert.ok(etag);
+
+  const response = await json(
+    server,
+    '/api/recipes/chicken-tikka-masala/frontmatter',
+    'PUT',
+    { patch: { prep_minutes: 25, tags: ['chicken', 'quick'], source: { name: 'Somewhere' } } },
+    { 'if-match': etag },
+  );
+
+  assert.equal(response.status, 200);
+  const body = (await response.json()) as { changed: boolean; frontmatter: { prep_minutes: number; tags: string[] } };
+  assert.equal(body.changed, true);
+  assert.equal(body.frontmatter.prep_minutes, 25);
+  assert.deepEqual(body.frontmatter.tags, ['chicken', 'quick']);
+  assert.notEqual(response.headers.get('etag'), etag);
+
+  const onDisk = await readFile(recipeFile(fixture), 'utf8');
+  assert.match(onDisk, /prep_minutes: 25/);
+  assert.match(onDisk, /# keep this comment/);
+  assert.match(onDisk, /## Ingredients\n\n- 2 lb chicken thighs/);
+  assert.match(onDisk, /^title: Chicken Tikka Masala$/m);
+});
+
+test('a frontmatter patch that changes nothing leaves the file untouched', async (t) => {
+  const { fixture, server } = await withRichRecipe(t);
+  const before = await readFile(recipeFile(fixture), 'utf8');
+
+  const read = await api(server, '/api/recipes/chicken-tikka-masala');
+  const etag = read.headers.get('etag');
+  assert.ok(etag);
+
+  const response = await json(
+    server,
+    '/api/recipes/chicken-tikka-masala/frontmatter',
+    'PUT',
+    { patch: { prep_minutes: 20 } },
+    { 'if-match': etag },
+  );
+
+  assert.equal(response.status, 200);
+  assert.equal(((await response.json()) as { changed: boolean }).changed, false);
+  // The entity tag is unchanged precisely because the bytes are unchanged.
+  assert.equal(response.headers.get('etag'), etag);
+  assert.equal(await readFile(recipeFile(fixture), 'utf8'), before);
+});
+
+test('a frontmatter patch requires a matching entity tag', async (t) => {
+  const { fixture, server } = await withRichRecipe(t);
+  const before = await readFile(recipeFile(fixture), 'utf8');
+
+  const missing = await json(server, '/api/recipes/chicken-tikka-masala/frontmatter', 'PUT', {
+    patch: { prep_minutes: 99 },
+  });
+  assert.equal(missing.status, 428);
+
+  const stale = await json(
+    server,
+    '/api/recipes/chicken-tikka-masala/frontmatter',
+    'PUT',
+    { patch: { prep_minutes: 99 } },
+    { 'if-match': '"stale"' },
+  );
+  assert.equal(stale.status, 412);
+
+  assert.equal(await readFile(recipeFile(fixture), 'utf8'), before);
+});
+
+test('an invalid patch is rejected without touching the file', async (t) => {
+  const { fixture, server } = await withRichRecipe(t);
+  const before = await readFile(recipeFile(fixture), 'utf8');
+
+  const read = await api(server, '/api/recipes/chicken-tikka-masala');
+  const etag = read.headers.get('etag');
+  assert.ok(etag);
+
+  const unknown = await json(
+    server,
+    '/api/recipes/chicken-tikka-masala/frontmatter',
+    'PUT',
+    { patch: { not_a_field: 1 } },
+    { 'if-match': etag },
+  );
+  assert.equal(unknown.status, 422);
+
+  // Removing the required title must be refused, because the result would not
+  // satisfy the contract the generator enforces.
+  const noTitle = await json(
+    server,
+    '/api/recipes/chicken-tikka-masala/frontmatter',
+    'PUT',
+    { patch: { title: null } },
+    { 'if-match': etag },
+  );
+  assert.equal(noTitle.status, 422);
+  assert.match((await errorOf(noTitle)).message, /title/);
+
+  const badDifficulty = await json(
+    server,
+    '/api/recipes/chicken-tikka-masala/frontmatter',
+    'PUT',
+    { patch: { difficulty: 'extreme' } },
+    { 'if-match': etag },
+  );
+  assert.equal(badDifficulty.status, 422);
+
+  assert.equal(await readFile(recipeFile(fixture), 'utf8'), before);
+});
+
+test('a frontmatter patch body without a patch object is rejected', async (t) => {
+  const { server } = await withRichRecipe(t);
+  const etag = (await api(server, '/api/recipes/chicken-tikka-masala')).headers.get('etag');
+  assert.ok(etag);
+
+  const response = await json(
+    server,
+    '/api/recipes/chicken-tikka-masala/frontmatter',
+    'PUT',
+    { fields: {} },
+    { 'if-match': etag },
+  );
+  assert.equal(response.status, 400);
+});

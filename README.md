@@ -1,0 +1,195 @@
+# KitchooK! CMS
+
+A local-first content manager for [KitchooK!](https://kitchook.com) cookbooks.
+
+Point it at a content directory you already have on disk — the same directory a KitchooK! build reads — and edit recipes there. There is no server to deploy, no database, and no account. The Markdown files stay canonical; the manager is a tool over them, not a replacement for them.
+
+## Status
+
+Early. The repository contains the **write-safety layer**, a `doctor` command, the **local HTTP API**, and the **recipe list with a structured frontmatter editor**. Editing recipe bodies comes next.
+
+## The safety model
+
+A recipe collection is the source of truth, and a bug in a content manager can destroy work. The core is built so the dangerous operations are the ones hardest to get wrong.
+
+- **Restricted write surface.** The manager refuses to write anywhere except `recipes/**`, `instance.config.json`, and its own `.kitchook-cms/` state directory. An allowlist, enforced before any filesystem call.
+- **Two containment checks.** A lexical check rejects traversal in a slug or file name. A physical check resolves the closest existing ancestor and confirms it is really inside the content directory, so a symbolic link inside `recipes/` cannot be used to escape. The manager also refuses to write through a symbolic link at the target.
+- **Atomic writes.** Content is written to a sibling temporary file, flushed, and renamed over the target. A reader sees the old contents or the complete new contents, never a half-written `recipe.md`.
+- **Optimistic concurrency.** Every read returns a content-hash entity tag. A write must present the tag it loaded; if the file changed — including being edited in another editor — the save is rejected rather than silently clobbering. Passing `null` asserts "this must not exist yet", which is how a create is expressed.
+- **Soft delete.** Deleting a recipe moves its whole directory to `.kitchook-cms/trash/<slug>-<timestamp>` instead of removing it. Git remains the real safety net; this covers work that was never committed.
+- **Validated configuration.** `instance.config.json` is re-validated against the published contract before every write, so the manager cannot commit a configuration a build would reject.
+
+Nothing in this layer reaches the network.
+
+## Requirements
+
+Node.js 22.12 or newer, and npm 9.6.5 or newer.
+
+```sh
+npm ci --ignore-scripts
+npm test
+npm run check
+```
+
+## Selecting a content directory
+
+Resolution matches the generator exactly, so one variable points both tools at the same collection:
+
+1. `--content-dir <path>`
+2. `KITCHOOK_CONTENT_DIR`
+3. the working directory
+
+The path is resolved to its real location, so every containment check compares against a root with no symbolic links in it.
+
+## Using it
+
+Inspect a collection:
+
+```sh
+npm run cms -- doctor --content-dir ../my-cookbook
+```
+
+```
+Content directory: /Users/you/cookbook
+Title:             KitchooK!
+Description:       A fast, static cookbook of practical recipes kept in Markdown.
+
+Recipes: 5 (5 valid slugs, 0 invalid)
+  ok    chicken-tikka-masala             recipe.md, 1 image
+  ok    chocolate-chip-cookies           recipe.md
+```
+
+`doctor` reports the instance configuration, every recipe directory, and anything the manager refuses to interpret — a stray file directly in `recipes/`, a symbolic link, a directory whose name is not a valid slug, or a missing `recipe.md`. It exits non-zero when the collection has problems, so it can gate automation. Add `--json` for machine-readable output.
+
+## HTTP API
+
+`serve` exposes the same core over a local HTTP API:
+
+```sh
+npm run cms -- serve --content-dir ../my-cookbook
+# KitchooK! CMS serving /Users/you/cookbook
+# Listening on http://127.0.0.1:5178
+```
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/api/health` | Content directory and cookbook title. |
+| `GET` | `/api/config` | Instance configuration. |
+| `PUT` | `/api/config` | Replace the instance configuration. |
+| `GET` | `/api/recipes` | Recipe tree plus anything the manager refuses to interpret. |
+| `POST` | `/api/recipes` | Create a recipe from a slug, with an optional `text` and `status`. |
+| `GET` | `/api/recipes/:slug` | Recipe Markdown and its image names. |
+| `PUT` | `/api/recipes/:slug` | Replace a recipe's Markdown. |
+| `DELETE` | `/api/recipes/:slug` | Move a recipe to the manager trash. |
+| `POST` | `/api/recipes/:slug/images?name=<file>` | Upload an image; the raw bytes are the body. |
+| `GET` | `/api/recipes/:slug/images/:name` | Serve an image. |
+
+### Concurrency
+
+Every read returns an `ETag`. A write must carry a precondition:
+
+- `If-Match: <etag>` updates only if the file still matches what was read.
+- `If-None-Match: *` creates only if the target does not exist.
+
+A write that carries neither is refused with `428 Precondition Required`, so a lost
+update cannot happen by omission. A file that changed underneath the caller is
+refused with `412 Precondition Failed` and left untouched.
+
+### Request security
+
+The server can rewrite recipe files, so it does not rely on being "localhost only":
+
+- It binds to `127.0.0.1` by default. Binding anywhere else prints a warning.
+- The `Host` header must be a known local name, which blocks DNS rebinding — otherwise a hostile domain resolving to `127.0.0.1` would be treated as same-origin and could read the whole collection.
+- Mutating requests must send `X-Kitchook-CMS: 1`. A cross-site form cannot set custom headers, so this alone blocks form-based writes.
+- An `Origin`, when present, must be explicitly allowed. Pass `--allowed-origin http://localhost:5173` to admit a separate development frontend.
+
+New recipes are created as `status: draft` so a half-written recipe never reaches a
+build. Pass an explicit `status` to override that.
+
+## The interface
+
+`web/` is an independent React and Vite package that talks to the local API. It inherits its design tokens, fonts, and focus behaviour from the published [`@kitchook/brand`](https://www.npmjs.com/package/@kitchook/brand) package, so it matches the rest of the product by construction rather than by copied CSS.
+
+### Developing
+
+Run the API and the interface as two processes:
+
+```sh
+# terminal 1 — the API
+npm run cms -- serve --content-dir ../my-cookbook
+
+# terminal 2 — the interface with hot reload
+npm --prefix web ci --ignore-scripts
+npm run ui:dev
+```
+
+Open the address Vite prints. Vite proxies `/api` to the API server and rewrites the `Host` header, so no CORS configuration is needed and `--allowed-origin` stays an escape hatch rather than a requirement.
+
+### Running the built interface
+
+```sh
+npm run ui:build
+npm run cms -- serve --content-dir ../my-cookbook
+```
+
+The server serves the built assets at the same origin as the API and falls back to the shell so a reload on any route works. Fingerprinted assets under `/assets/` are cached forever; the shell is not.
+
+### What it does
+
+- Lists recipes with search and a status filter, surfacing anything the manager will not interpret (a stray file in `recipes/`, a symbolic link, an invalid slug, a missing or invalid `recipe.md`).
+- Edits every frontmatter field through structured controls: title, description, status, difficulty, favourite, servings, the three minute fields, tags, categories, cuisine, meal, aliases, image, source, and the two dates.
+- Creates recipes from a slug, scaffolded with the conventional sections and left as a draft.
+- Uploads and selects images, and warns when the referenced image does not exist.
+- Soft-deletes to the manager trash.
+
+### What it does not do yet
+
+- The recipe body is shown read-only. The structured ingredient and instruction editor is the next piece.
+- Slugs cannot be renamed, because the directory name is the published URL.
+- Trash cannot be emptied or permanently deleted.
+
+### Why the diffs stay small
+
+Saving sends a **patch of only the fields that changed**, and the server applies it through the YAML document API rather than re-serializing a plain object. Untouched keys keep their original quoting, indentation, order, and comments; new keys are appended.
+
+Two YAML defaults would otherwise churn every file: folding long values at 80 columns, and appending a trailing newline. Both are disabled, which makes re-rendering unmodified source byte-identical. A save that changes one field changes exactly one line, and a save that changes nothing does not rewrite the file at all.
+
+When a file changes underneath you, the save is refused rather than silently clobbering. Because the write is a patch, saving again merges your changed fields on top of the newer version instead of discarding either side.
+
+## Layout
+
+```text
+src/core/
+  errors.ts           Stable error codes and HTTP-equivalent statuses.
+  paths.ts            Slug and file-name rules, containment, write allowlist.
+  content-dir.ts      Content-directory resolution and structural validation.
+  atomic-write.ts     Temporary-file-and-rename replacement.
+  file-store.ts       Entity tags, conflict detection, text and binary writes.
+  instance-config.ts  Strict instance-configuration validation and serialization.
+  frontmatter.ts      Frontmatter split, validation, patching, and the form view.
+  recipes.ts          Recipe tree inspection, document and image writes, soft delete.
+src/server/
+  security.ts         Host, origin, and request-header policy.
+  http.ts             Body limits, entity tags, precondition parsing, responses.
+  static.ts           Built-interface serving with containment and SPA fallback.
+  routes.ts           Route table and error-to-status mapping.
+  server.ts           Listener construction and lifecycle.
+src/cli.ts            Command-line entry point.
+web/src/
+  api.ts              Typed client for the local API.
+  form.ts             Form state and minimal-patch computation.
+  App.tsx             Editor shell.
+  components/         Recipe list, frontmatter editor, token list input.
+  styles.css          Dashboard layout over the shared identity tokens.
+```
+
+`src/core/` holds no HTTP or interface concerns, so both layers sit on top of it without reworking it.
+
+## Dependencies
+
+One runtime dependency, [`@kitchook/recipe-schema`](https://www.npmjs.com/package/@kitchook/recipe-schema), which owns the recipe contract the generator also enforces. Everything else is Node's standard library.
+
+## License
+
+MIT
