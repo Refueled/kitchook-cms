@@ -29,7 +29,22 @@ Node.js 22.12 or newer, and npm 9.6.5 or newer.
 npm ci --ignore-scripts
 npm test
 npm run check
+npm run ui:check
 ```
+
+### How the tests are split
+
+Three suites, because they need different machinery:
+
+| Suite | Runner | Why |
+| --- | --- | --- |
+| `src/` and `tests/` | `node:test` | No transform needed; the sources run directly under Node's type stripping. |
+| `web/tests/` | `node:test` | Pure interface logic in `.ts`, so it needs no DOM. |
+| `web/tests/components/` | Vitest + jsdom | JSX is not type syntax, so component tests need a real transform. |
+
+The split exists to keep the transform out of everything that does not need it. Only component tests pay for it, and they live in their own directory so neither runner picks up the other's files.
+
+Where a decision can be expressed as a pure function, it is, and it is tested with `node:test`: the save plan, the editing-mode switch, and the minimal form patch all work that way. Rendering and event wiring are covered by the component suite.
 
 ## Selecting a content directory
 
@@ -251,6 +266,8 @@ web/src/
 ## Dependencies
 
 One runtime dependency, [`@kitchook/recipe-schema`](https://www.npmjs.com/package/@kitchook/recipe-schema), which owns the recipe contract the generator also enforces. Everything else is Node's standard library.
+
+The interface adds React at runtime. Component testing adds Vitest and jsdom as development dependencies only, so they are absent from anything published. Every dependency is pinned exactly and installed with `--ignore-scripts`.
 
 ## License
 

@@ -41,6 +41,7 @@ export function TrashPanel({ entries, busy, onRestore, onRemove, onEmpty }: Prop
                   type="button"
                   className="button button--quiet trash__action"
                   disabled={busy}
+                  aria-label={`Restore ${entry.slug}`}
                   title={`Restore ${entry.slug}`}
                   onClick={() => onRestore(entry.name)}
                 >

@@ -19,6 +19,7 @@ import {
   uploadImage,
 } from './api.ts';
 import { toFormState, type RecipeFormState } from './form.ts';
+import { planModeSwitch } from './mode.ts';
 import { describePlan, hasPendingChanges, planSave } from './save.ts';
 import type { BodySection, CookbookInfo, RecipeDetail, RecipeList, TrashEntry } from './types.ts';
 import { BodyEditor } from './components/BodyEditor.tsx';
@@ -136,6 +137,11 @@ export default function App() {
   );
 
   const dirty = hasPendingChanges(plan);
+
+  // Whichever of these belongs to the mode being left is what a switch would
+  // discard. Only one can be set at a time, because only one mode is active.
+  const rawDirty = plan.kind === 'document';
+  const structuredDirty = plan.kind === 'patch' || plan.kind === 'blocked';
 
   async function save(): Promise<void> {
     if (selected === null) return;
@@ -418,27 +424,23 @@ export default function App() {
   }
 
   /**
-   * Switch editing modes, discarding whatever the other mode cannot represent.
-   * Reloading from the server afterwards guarantees both modes show the same
-   * document rather than a stale one.
+   * Switch editing modes. The decision lives in a tested pure function; this
+   * only asks for confirmation and then reloads from the server, so both modes
+   * show the same document rather than a stale one.
    */
   function switchMode(nextRaw: boolean): void {
-    if (nextRaw === effectiveRawMode || selected === null) return;
+    if (selected === null) return;
 
-    if (nextRaw && dirty) {
-      const confirmed = window.confirm(
-        'Your unsaved structured changes are not part of the raw document.\n\n' +
-          'Discard them and edit the Markdown directly?',
-      );
-      if (!confirmed) return;
-    }
+    const decision = planModeSwitch({
+      currentRaw: effectiveRawMode,
+      nextRaw,
+      frontmatterBroken,
+      structuredDirty,
+      rawDirty,
+    });
 
-    if (!nextRaw && repairText !== null && repairText !== detail?.text) {
-      const confirmed = window.confirm(
-        'Discard your unsaved text edits and return to the structured editor?',
-      );
-      if (!confirmed) return;
-    }
+    if (decision.kind === 'ignore') return;
+    if (decision.kind === 'confirm' && !window.confirm(decision.message)) return;
 
     setRawMode(nextRaw);
     void openRecipe(selected);

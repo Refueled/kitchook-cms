@@ -317,6 +317,7 @@ export function FrontmatterEditor({
             ref={fileInput}
             type="file"
             accept="image/png,image/jpeg,image/webp,image/avif,image/gif"
+            aria-label="Upload image file"
             onChange={handleFile}
             style={{ display: 'none' }}
           />
