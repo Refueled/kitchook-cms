@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { isValidRecipeSlug } from '@kitchook/recipe-schema';
 import { CmsError } from './errors.ts';
 import {
+  RECIPES_README_NAME,
   RECIPE_DOCUMENT_NAME,
   assertImageFileName,
   assertRealPathWithin,
@@ -104,6 +105,11 @@ export async function inspectRecipeTree(paths: ContentPaths): Promise<RecipeTree
     }
 
     if (!entry.isDirectory()) {
+      // A README beside the recipe directories documents the folder, which the
+      // generator ignores. Flagging it would mean reporting a problem on a
+      // perfectly valid collection.
+      if (entry.name === RECIPES_README_NAME) continue;
+
       problems.push({ path, reason: `Only directories belong directly in recipes/.` });
       continue;
     }

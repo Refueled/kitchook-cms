@@ -79,6 +79,39 @@ test('the recipe tree reports stray files and symbolic links instead of followin
   assert.ok(tree.problems.some((problem) => problem.reason.includes('Symbolic links')));
 });
 
+test('a README beside the recipes is expected rather than a problem', async (t) => {
+  const fixture = await createContentDirectory({ recipes: { real: '# Real\n' } });
+  t.after(() => fixture.cleanup());
+
+  // Cookbooks commonly document the folder, including the generator's own
+  // bundled examples, so reporting it would mean flagging a valid collection.
+  const { writeFile } = await import('node:fs/promises');
+  await writeFile(join(fixture.recipesDir, 'README.md'), '# Recipes\n');
+
+  const paths = await resolveContentPaths({ contentDir: fixture.root });
+  const tree = await inspectRecipeTree(paths);
+
+  assert.deepEqual(tree.problems, []);
+  assert.deepEqual(
+    tree.entries.map((entry) => entry.slug),
+    ['real'],
+  );
+});
+
+test('other stray files are still reported', async (t) => {
+  const fixture = await createContentDirectory({ recipes: { real: '# Real\n' } });
+  t.after(() => fixture.cleanup());
+
+  const { writeFile } = await import('node:fs/promises');
+  await writeFile(join(fixture.recipesDir, 'notes.txt'), 'scratch\n');
+
+  const paths = await resolveContentPaths({ contentDir: fixture.root });
+  const tree = await inspectRecipeTree(paths);
+
+  assert.equal(tree.problems.length, 1);
+  assert.match(tree.problems[0]?.path ?? '', /notes\.txt$/);
+});
+
 test('reading a missing recipe document reports not found', async (t) => {
   const fixture = await createContentDirectory();
   t.after(() => fixture.cleanup());

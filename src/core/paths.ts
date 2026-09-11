@@ -9,6 +9,12 @@ export const RECIPE_DOCUMENT_NAME = 'recipe.md';
 export const INSTANCE_CONFIG_NAME = 'instance.config.json';
 
 /**
+ * A README beside the recipe directories documents the folder itself. The
+ * generator ignores it, so the manager treats it as expected rather than stray.
+ */
+export const RECIPES_README_NAME = 'README.md';
+
+/**
  * The single directory the manager creates inside a content directory. It holds
  * soft-deleted recipes. The generator only reads `instance.config.json` and
  * `recipes/`, so this is invisible to a build.
