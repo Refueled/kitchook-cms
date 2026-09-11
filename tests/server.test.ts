@@ -542,6 +542,115 @@ test('deleting an image requires a precondition and a real image name', async (t
   assert.equal((await errorOf(notAnImage)).code, 'FILENAME_INVALID');
 });
 
+test('a trashed recipe can be restored through the API', async (t) => {
+  const { fixture, server } = await withServer(t, { recipes: { one: RICH_RECIPE } });
+
+  await api(server, '/api/recipes/one', { method: 'DELETE' });
+  const listed = (await (await api(server, '/api/trash')).json()) as {
+    entries: Array<{ name: string }>;
+  };
+  const entry = listed.entries[0];
+  assert.ok(entry);
+
+  // No body: the recipe returns to its recorded slug.
+  const restored = await api(server, `/api/trash/${encodeURIComponent(entry.name)}/restore`, {
+    method: 'POST',
+  });
+
+  assert.equal(restored.status, 200);
+  assert.deepEqual(await restored.json(), {
+    from: entry.name,
+    slug: 'one',
+    url: '/recipes/one/',
+  });
+
+  assert.equal(await readFile(recipeFile(fixture, 'one'), 'utf8'), RICH_RECIPE);
+
+  const after = (await (await api(server, '/api/trash')).json()) as { entries: unknown[] };
+  assert.deepEqual(after.entries, []);
+
+  // And it is listed as a recipe again.
+  const recipes = (await (await api(server, '/api/recipes')).json()) as {
+    recipes: Array<{ slug: string }>;
+  };
+  assert.deepEqual(
+    recipes.recipes.map((item) => item.slug),
+    ['one'],
+  );
+});
+
+test('a restore can target a different slug when the original is taken', async (t) => {
+  const { fixture, server } = await withServer(t, { recipes: { one: RICH_RECIPE } });
+
+  await api(server, '/api/recipes/one', { method: 'DELETE' });
+  const entry = (
+    (await (await api(server, '/api/trash')).json()) as { entries: Array<{ name: string }> }
+  ).entries[0];
+  assert.ok(entry);
+
+  // Something else takes the slug.
+  await json(server, '/api/recipes', 'POST', { slug: 'one' });
+
+  const collision = await api(server, `/api/trash/${encodeURIComponent(entry.name)}/restore`, {
+    method: 'POST',
+  });
+  assert.equal(collision.status, 409);
+  assert.equal((await errorOf(collision)).code, 'ALREADY_EXISTS');
+
+  const renamed = await json(
+    server,
+    `/api/trash/${encodeURIComponent(entry.name)}/restore`,
+    'POST',
+    { to: 'one-restored' },
+  );
+  assert.equal(renamed.status, 200);
+  assert.equal(await readFile(recipeFile(fixture, 'one-restored'), 'utf8'), RICH_RECIPE);
+});
+
+test('a restore rejects a missing entry, a bad slug, and a malformed body', async (t) => {
+  const { fixture, server } = await withServer(t, { recipes: { one: RICH_RECIPE } });
+
+  await api(server, '/api/recipes/one', { method: 'DELETE' });
+  const entry = (
+    (await (await api(server, '/api/trash')).json()) as { entries: Array<{ name: string }> }
+  ).entries[0];
+  assert.ok(entry);
+
+  const absent = await api(server, '/api/trash/no-such-entry/restore', { method: 'POST' });
+  assert.equal(absent.status, 404);
+
+  const badSlug = await json(server, `/api/trash/${encodeURIComponent(entry.name)}/restore`, 'POST', {
+    to: '../escape',
+  });
+  assert.equal(badSlug.status, 400);
+  assert.equal((await errorOf(badSlug)).code, 'SLUG_INVALID');
+
+  const wrongType = await json(server, `/api/trash/${encodeURIComponent(entry.name)}/restore`, 'POST', {
+    to: 42,
+  });
+  assert.equal(wrongType.status, 400);
+
+  // A malformed body must not silently fall back to the recorded slug.
+  const malformed = await api(server, `/api/trash/${encodeURIComponent(entry.name)}/restore`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: '{ not json',
+  });
+  assert.equal(malformed.status, 400);
+  assert.equal((await errorOf(malformed)).code, 'INVALID_JSON');
+
+  // Nothing moved at any point.
+  assert.equal((await listTrashServed(server)).length, 1);
+  await assert.rejects(() => stat(join(fixture.recipesDir, 'one')));
+});
+
+async function listTrashServed(server: RunningServer): Promise<Array<{ name: string }>> {
+  const body = (await (await api(server, '/api/trash')).json()) as {
+    entries: Array<{ name: string }>;
+  };
+  return body.entries;
+}
+
 test('a create that supplies its own text is validated too', async (t) => {
   const { server } = await withServer(t);
 

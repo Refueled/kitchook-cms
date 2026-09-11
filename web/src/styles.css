@@ -630,6 +630,13 @@ button {
   font-size: 0.7rem;
 }
 
+/* Smaller than a normal button so a trash row stays compact. */
+.trash__action {
+  padding: 0.15rem 0.45rem;
+  font-size: 0.72rem;
+  font-weight: 650;
+}
+
 .repair-editor {
   width: 100%;
   min-height: 22rem;

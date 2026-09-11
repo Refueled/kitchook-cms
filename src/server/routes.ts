@@ -28,7 +28,7 @@ import {
   writeRecipeDocument,
   writeRecipeImage,
 } from '../core/recipes.ts';
-import { emptyTrash, listTrash, removeTrashEntry } from '../core/trash.ts';
+import { emptyTrash, listTrash, removeTrashEntry, restoreTrashEntry } from '../core/trash.ts';
 import { serveStatic, type StaticAssets } from './static.ts';
 import {
   BINARY_BODY_LIMIT,
@@ -395,6 +395,32 @@ const ROUTES: Route[] = [
     pattern: /^\/api\/trash$/,
     async handler({ res, paths }) {
       sendJson(res, 200, await emptyTrash(paths));
+    },
+  },
+  {
+    method: 'POST',
+    pattern: /^\/api\/trash\/([^/]+)\/restore$/,
+    async handler({ req, res, paths, params }) {
+      const name = params[0] ?? '';
+
+      // The body is optional: without one the recipe returns to its recorded
+      // slug. A body that is present is parsed strictly, so a malformed payload
+      // cannot quietly restore under the wrong slug.
+      const contentType = req.headers['content-type'] ?? '';
+      const hasBody = contentType.toLowerCase().includes('application/json');
+      const record = hasBody ? requireObjectBody(await readJson(req)) : {};
+
+      if (record.to !== undefined && typeof record.to !== 'string') {
+        throw new HttpError(400, 'INVALID_BODY', 'Expected "to" to be a slug string when provided.');
+      }
+
+      const result = await restoreTrashEntry(
+        paths,
+        name,
+        record.to === undefined ? undefined : assertValidSlug(record.to),
+      );
+
+      sendJson(res, 200, { ...result, url: `/recipes/${result.slug}/` });
     },
   },
   {

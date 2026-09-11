@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
-import { lstat, mkdir, readdir, stat, symlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, readdir, stat, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { emptyTrash, listTrash, removeTrashEntry } from '../src/core/trash.ts';
+import { emptyTrash, listTrash, removeTrashEntry, restoreTrashEntry } from '../src/core/trash.ts';
 import { deleteRecipe, readRecipeDocument, renameRecipe } from '../src/core/recipes.ts';
 import { resolveContentPaths, type ContentPaths } from '../src/core/content-dir.ts';
 import { createContentDirectory, type ContentFixture } from './fixtures.ts';
@@ -173,4 +173,155 @@ test('a rename moves the recipe without trashing anything', async (t) => {
 
   assert.deepEqual(await listTrash(paths), []);
   assert.equal((await readdir(fixture.recipesDir)).includes('new-name'), true);
+});
+
+test('restoring a trashed recipe puts it back under its recorded slug', async (t) => {
+  const fixture = await createContentDirectory({ recipes: { one: RECIPE } });
+  t.after(() => fixture.cleanup());
+  await fixture.writeRecipe('one', 'binary', 'hero.jpg');
+
+  const paths = await resolveContentPaths({ contentDir: fixture.root });
+  await deleteRecipe(paths, 'one');
+
+  const entry = (await listTrash(paths))[0];
+  assert.ok(entry);
+
+  assert.deepEqual(await restoreTrashEntry(paths, entry.name), {
+    from: entry.name,
+    slug: 'one',
+  });
+
+  // The recipe and its image are back, and the trash is empty.
+  assert.deepEqual(await listTrash(paths), []);
+  assert.deepEqual(
+    (await readdir(join(fixture.recipesDir, 'one'))).sort(),
+    ['hero.jpg', 'recipe.md'],
+  );
+  assert.equal(await readFile(join(fixture.recipesDir, 'one', 'recipe.md'), 'utf8'), RECIPE);
+});
+
+test('restoring refuses to overwrite a recipe that now holds the slug', async (t) => {
+  const fixture = await createContentDirectory({ recipes: { one: RECIPE } });
+  t.after(() => fixture.cleanup());
+
+  const paths = await resolveContentPaths({ contentDir: fixture.root });
+  await deleteRecipe(paths, 'one');
+
+  // A new recipe takes the slug while the old one sits in the trash.
+  await writeFile(join(fixture.root, 'placeholder'), 'x');
+  const replacement = join(fixture.recipesDir, 'one');
+  await mkdir(replacement, { recursive: true });
+  await writeFile(join(replacement, 'recipe.md'), '---\ntitle: Replacement\n---\n\n- b\n');
+
+  const entry = (await listTrash(paths))[0];
+  assert.ok(entry);
+
+  await expectAsyncError('ALREADY_EXISTS', () => restoreTrashEntry(paths, entry.name));
+
+  // The live recipe is untouched and the trashed one is still recoverable.
+  assert.equal(
+    await readFile(join(replacement, 'recipe.md'), 'utf8'),
+    '---\ntitle: Replacement\n---\n\n- b\n',
+  );
+  assert.equal((await listTrash(paths)).length, 1);
+});
+
+test('a collision can be resolved by restoring under a different slug', async (t) => {
+  const fixture = await createContentDirectory({ recipes: { one: RECIPE } });
+  t.after(() => fixture.cleanup());
+
+  const paths = await resolveContentPaths({ contentDir: fixture.root });
+  await deleteRecipe(paths, 'one');
+
+  const replacement = join(fixture.recipesDir, 'one');
+  await mkdir(replacement, { recursive: true });
+  await writeFile(join(replacement, 'recipe.md'), '---\ntitle: Replacement\n---\n\n- b\n');
+
+  const entry = (await listTrash(paths))[0];
+  assert.ok(entry);
+
+  assert.deepEqual(await restoreTrashEntry(paths, entry.name, 'one-restored'), {
+    from: entry.name,
+    slug: 'one-restored',
+  });
+
+  assert.equal(
+    await readFile(join(fixture.recipesDir, 'one-restored', 'recipe.md'), 'utf8'),
+    RECIPE,
+  );
+  // The replacement still owns the original slug.
+  assert.equal(
+    await readFile(join(replacement, 'recipe.md'), 'utf8'),
+    '---\ntitle: Replacement\n---\n\n- b\n',
+  );
+});
+
+test('restoring a missing entry reports not found', async (t) => {
+  const fixture = await createContentDirectory({ recipes: { one: RECIPE } });
+  t.after(() => fixture.cleanup());
+
+  const paths = await resolveContentPaths({ contentDir: fixture.root });
+  await expectAsyncError('NOT_FOUND', () => restoreTrashEntry(paths, 'no-such-entry'));
+});
+
+test('restoring refuses a name that would escape and a symbolic link', async (t) => {
+  const fixture = await createContentDirectory({ recipes: { one: RECIPE } });
+  t.after(() => fixture.cleanup());
+
+  const paths = await resolveContentPaths({ contentDir: fixture.root });
+  await mkdir(paths.trashDir, { recursive: true });
+
+  const precious = join(fixture.root, 'precious.txt');
+  await writeFile(precious, 'keep me');
+  await symlink(precious, join(paths.trashDir, 'linked-entry'), 'file');
+
+  await expectAsyncError('PATH_NOT_WRITABLE', () => restoreTrashEntry(paths, 'linked-entry'));
+  await expectAsyncError('FILENAME_INVALID', () => restoreTrashEntry(paths, '../escape'));
+
+  assert.equal((await stat(precious)).isFile(), true);
+});
+
+test('a trashed recipe whose recorded slug is unusable needs an explicit target', async (t) => {
+  const fixture = await createContentDirectory({ recipes: { one: RECIPE } });
+  t.after(() => fixture.cleanup());
+
+  const paths = await resolveContentPaths({ contentDir: fixture.root });
+
+  // Simulate an entry whose recorded slug is not a valid slug.
+  const awkward = join(paths.trashDir, 'Bad-Slug-2026-09-11T00-00-00-000Z');
+  await mkdir(awkward, { recursive: true });
+  await writeFile(join(awkward, 'recipe.md'), RECIPE);
+
+  await expectAsyncError('SLUG_INVALID', () => restoreTrashEntry(paths, 'Bad-Slug-2026-09-11T00-00-00-000Z'));
+
+  assert.deepEqual(
+    await restoreTrashEntry(paths, 'Bad-Slug-2026-09-11T00-00-00-000Z', 'fixed-slug'),
+    { from: 'Bad-Slug-2026-09-11T00-00-00-000Z', slug: 'fixed-slug' },
+  );
+});
+
+test('restoring validates an explicit target slug', async (t) => {
+  const { paths } = await withTrashedRecipe(t);
+  const entry = (await listTrash(paths))[0];
+  assert.ok(entry);
+
+  await expectAsyncError('SLUG_INVALID', () => restoreTrashEntry(paths, entry.name, 'Bad Slug'));
+  await expectAsyncError('SLUG_INVALID', () => restoreTrashEntry(paths, entry.name, '../escape'));
+});
+
+test('a restored recipe can be deleted again and restored repeatedly', async (t) => {
+  const fixture = await createContentDirectory({ recipes: { one: RECIPE } });
+  t.after(() => fixture.cleanup());
+
+  const paths = await resolveContentPaths({ contentDir: fixture.root });
+
+  for (let cycle = 0; cycle < 3; cycle += 1) {
+    await deleteRecipe(paths, 'one');
+    const entry = (await listTrash(paths))[0];
+    assert.ok(entry);
+
+    await restoreTrashEntry(paths, entry.name);
+    assert.deepEqual(await listTrash(paths), []);
+    assert.equal(await readFile(join(fixture.recipesDir, 'one', 'recipe.md'), 'utf8'), RECIPE);
+  }
 });

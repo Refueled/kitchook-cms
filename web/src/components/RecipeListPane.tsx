@@ -10,6 +10,7 @@ interface Props {
   busy: boolean;
   onSelect: (slug: string) => void;
   onCreate: (slug: string) => void;
+  onRestoreTrashEntry: (name: string) => void;
   onRemoveTrashEntry: (name: string) => void;
   onEmptyTrash: () => void;
 }
@@ -29,6 +30,7 @@ export function RecipeListPane({
   busy,
   onSelect,
   onCreate,
+  onRestoreTrashEntry,
   onRemoveTrashEntry,
   onEmptyTrash,
 }: Props) {
@@ -181,6 +183,7 @@ export function RecipeListPane({
       <TrashPanel
         entries={trash}
         busy={busy}
+        onRestore={onRestoreTrashEntry}
         onRemove={onRemoveTrashEntry}
         onEmpty={onEmptyTrash}
       />

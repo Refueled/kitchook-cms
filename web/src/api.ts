@@ -228,6 +228,22 @@ export function removeTrashEntry(name: string): Promise<Envelope<{ name: string 
   return send(`/api/trash/${encodeURIComponent(name)}`, { method: 'DELETE' });
 }
 
+/**
+ * Move a trashed recipe back into the collection. Without `to` it returns to the
+ * slug recorded in the trash entry; the server refuses when that slug is taken.
+ */
+export function restoreTrashEntry(
+  name: string,
+  to?: string,
+): Promise<Envelope<{ from: string; slug: string; url: string }>> {
+  return send(`/api/trash/${encodeURIComponent(name)}/restore`, {
+    method: 'POST',
+    ...(to === undefined
+      ? {}
+      : { headers: { 'content-type': 'application/json' }, body: JSON.stringify({ to }) }),
+  });
+}
+
 /** Permanently remove everything in the trash. */
 export function emptyTrash(): Promise<Envelope<{ removed: number }>> {
   return send('/api/trash', { method: 'DELETE' });

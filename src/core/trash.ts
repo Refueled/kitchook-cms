@@ -1,7 +1,7 @@
-import { lstat, readdir, rm } from 'node:fs/promises';
+import { lstat, readdir, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { CmsError } from './errors.ts';
-import { assertSafeFileName } from './paths.ts';
+import { assertRealPathWithin, assertSafeFileName, assertValidSlug, assertWritable } from './paths.ts';
 import type { ContentPaths } from './content-dir.ts';
 
 /**
@@ -106,4 +106,68 @@ export async function emptyTrash(paths: ContentPaths): Promise<{ removed: number
   }
 
   return { removed };
+}
+
+export interface RestoredRecipe {
+  /** Trash directory name that was restored. */
+  from: string;
+  /** Slug the recipe now lives under, which is also its published URL segment. */
+  slug: string;
+}
+
+/**
+ * Move a trashed recipe back into the collection.
+ *
+ * The destination defaults to the slug recorded in the trash name. It can be
+ * overridden, which is the way back when the original slug has since been taken
+ * by a different recipe. A restore never overwrites a live recipe: the caller
+ * either picks another slug or deals with the collision first.
+ */
+export async function restoreTrashEntry(
+  paths: ContentPaths,
+  name: string,
+  to?: string,
+): Promise<RestoredRecipe> {
+  const safe = assertSafeFileName(name);
+  const source = join(paths.trashDir, safe);
+
+  let stats;
+  try {
+    stats = await lstat(source);
+  } catch (error) {
+    throw new CmsError('NOT_FOUND', `No trash entry named "${safe}".`, { cause: error });
+  }
+
+  if (stats.isSymbolicLink()) {
+    throw new CmsError('PATH_NOT_WRITABLE', `Refusing to restore the symbolic link ${source}.`);
+  }
+
+  if (!stats.isDirectory()) {
+    throw new CmsError('VALIDATION_FAILED', `Trash entry "${safe}" is not a directory.`);
+  }
+
+  const recorded = TRASH_NAME.exec(safe)?.groups?.slug;
+  const slug = assertValidSlug(to ?? recorded ?? safe);
+  const destination = join(paths.recipesDir, slug);
+
+  let existing;
+  try {
+    existing = await lstat(destination);
+  } catch {
+    existing = null;
+  }
+
+  if (existing !== null) {
+    throw new CmsError(
+      'ALREADY_EXISTS',
+      `A recipe already exists at "${slug}". Restore it under a different slug instead.`,
+    );
+  }
+
+  assertWritable(paths.root, destination);
+  await assertRealPathWithin(paths.root, destination);
+
+  await rename(source, destination);
+
+  return { from: safe, slug };
 }

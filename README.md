@@ -90,6 +90,7 @@ npm run cms -- serve --content-dir ../my-cookbook
 | `GET` | `/api/trash` | List soft-deleted recipes. |
 | `DELETE` | `/api/trash` | Permanently delete everything in the trash. |
 | `DELETE` | `/api/trash/:name` | Permanently delete one trashed recipe. |
+| `POST` | `/api/trash/:name/restore` | Move a trashed recipe back, optionally under a different slug. |
 
 ### Concurrency
 
@@ -157,7 +158,7 @@ The server serves the built assets at the same origin as the API and falls back 
 - Deletes an unreferenced image, refusing when the recipe's `image` field names it because a missing referenced file fails the build.
 - Renames a recipe's slug, behind a confirmation that names the URL change. The destination must be free, so a rename never overwrites another recipe.
 - Repairs a recipe whose frontmatter does not parse: the block and the error are shown, and the document is editable in place. The whole file is shown so a missing or malformed delimiter can be fixed too.
-- Soft-deletes recipes to a trash, which can be inspected, emptied entry by entry, or emptied entirely.
+- Soft-deletes recipes to a trash, which can be inspected, restored, emptied entry by entry, or emptied entirely. A restore returns the recipe to its recorded slug, or to a different one when the original has since been taken.
 
 ### How the body is understood
 
@@ -176,7 +177,7 @@ A section is only offered as structure when every line matches that shape. A hea
 
 - A valid recipe's body and frontmatter cannot be edited as raw Markdown. Raw editing is currently reserved for repair, so the structured controls are always the path taken.
 - Renaming has no companion for existing links. Recipe aliases feed search only, so nothing in the content preserves a link to a previous URL.
-- Undoing a delete requires emptying nothing and moving the directory back by hand, or restoring from Git. There is no restore action.
+- There is no undo history. The trash covers deleted recipes, and Git covers everything else.
 
 ### Why the diffs stay small
 

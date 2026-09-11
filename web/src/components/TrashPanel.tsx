@@ -3,6 +3,7 @@ import type { TrashEntry } from '../types.ts';
 interface Props {
   entries: TrashEntry[];
   busy: boolean;
+  onRestore: (name: string) => void;
   onRemove: (name: string) => void;
   onEmpty: () => void;
 }
@@ -20,7 +21,7 @@ function formatDeletedAt(stamp: string | null): string {
  * content for good, so the actions are labelled as permanent rather than
  * relying on the word "delete" alone.
  */
-export function TrashPanel({ entries, busy, onRemove, onEmpty }: Props) {
+export function TrashPanel({ entries, busy, onRestore, onRemove, onEmpty }: Props) {
   return (
     <details className="trash">
       <summary>
@@ -36,6 +37,15 @@ export function TrashPanel({ entries, busy, onRemove, onEmpty }: Props) {
               <li className="trash__row" key={entry.name}>
                 <span className="trash__slug mono">{entry.slug}</span>
                 <span className="trash__time">{formatDeletedAt(entry.deletedAt)}</span>
+                <button
+                  type="button"
+                  className="button button--quiet trash__action"
+                  disabled={busy}
+                  title={`Restore ${entry.slug}`}
+                  onClick={() => onRestore(entry.name)}
+                >
+                  Restore
+                </button>
                 <button
                   type="button"
                   className="icon-button"

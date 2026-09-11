@@ -15,6 +15,7 @@ import {
   removeTrashEntry,
   renameRecipe,
   replaceRecipe,
+  restoreTrashEntry,
   uploadImage,
 } from './api.ts';
 import { toFormState, type RecipeFormState } from './form.ts';
@@ -345,6 +346,28 @@ export default function App() {
     }
   }
 
+  async function restoreTrashed(name: string): Promise<void> {
+    setBusy(true);
+    try {
+      const { data } = await restoreTrashEntry(name);
+      await refreshList();
+
+      setNotice({
+        kind: 'ok',
+        title: `Restored ${data.slug}`,
+        detail: `Back in the collection at ${data.url}.`,
+      });
+    } catch (error) {
+      setNotice({
+        kind: 'error',
+        title: 'Could not restore',
+        detail: messageOf(error),
+      });
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function removeTrashed(name: string): Promise<void> {
     const confirmed = window.confirm(
       `Permanently delete the trashed recipe "${name}"?\n\nThis cannot be undone.`,
@@ -420,6 +443,7 @@ export default function App() {
           busy={busy}
           onSelect={(slug) => void openRecipe(slug)}
           onCreate={(slug) => void create(slug)}
+          onRestoreTrashEntry={(name) => void restoreTrashed(name)}
           onRemoveTrashEntry={(name) => void removeTrashed(name)}
           onEmptyTrash={() => void emptyAllTrash()}
         />
