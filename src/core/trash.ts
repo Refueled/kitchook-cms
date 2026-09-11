@@ -1,0 +1,109 @@
+import { lstat, readdir, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { CmsError } from './errors.ts';
+import { assertSafeFileName } from './paths.ts';
+import type { ContentPaths } from './content-dir.ts';
+
+/**
+ * The manager's trash holds soft-deleted recipes. Deleting a recipe moves its
+ * directory here, so an uncommitted recipe survives a delete; emptying the trash
+ * is the only operation in the manager that destroys content permanently.
+ */
+
+export interface TrashEntry {
+  /** Directory name inside the trash, which is also its identity for removal. */
+  name: string;
+  /** Recipe slug, recovered from the name. */
+  slug: string;
+  /** When the recipe was deleted, recovered from the name, or null if unreadable. */
+  deletedAt: string | null;
+}
+
+/** `<slug>-<ISO timestamp with punctuation replaced>`; slugs contain dashes too. */
+const TRASH_NAME = /^(?<slug>.+)-(?<stamp>\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z)$/;
+
+/**
+ * List trashed recipes, newest first.
+ *
+ * A missing trash directory is normal and means nothing has been deleted yet.
+ * Anything whose name is not a safe single path segment is skipped: the manager
+ * only ever creates safe names, so such an entry did not come from here.
+ */
+export async function listTrash(paths: ContentPaths): Promise<TrashEntry[]> {
+  let entries;
+
+  try {
+    entries = await readdir(paths.trashDir, { withFileTypes: true });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw error;
+  }
+
+  const result: TrashEntry[] = [];
+
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+
+    try {
+      assertSafeFileName(entry.name);
+    } catch {
+      continue;
+    }
+
+    const match = TRASH_NAME.exec(entry.name);
+
+    result.push({
+      name: entry.name,
+      slug: match?.groups?.slug ?? entry.name,
+      deletedAt: match?.groups?.stamp ?? null,
+    });
+  }
+
+  // Names end with a timestamp, so descending order is newest first.
+  return result.sort((left, right) => right.name.localeCompare(left.name, 'en'));
+}
+
+/** Permanently remove one trashed recipe. */
+export async function removeTrashEntry(paths: ContentPaths, name: string): Promise<{ name: string }> {
+  const safe = assertSafeFileName(name);
+  const target = join(paths.trashDir, safe);
+
+  let stats;
+  try {
+    stats = await lstat(target);
+  } catch (error) {
+    throw new CmsError('NOT_FOUND', `No trash entry named "${safe}".`, { cause: error });
+  }
+
+  // `rm -r` does not follow symlinks, but a symlinked entry is refused outright
+  // so a link can never be presented as a trashed recipe.
+  if (stats.isSymbolicLink()) {
+    throw new CmsError('PATH_NOT_WRITABLE', `Refusing to remove the symbolic link ${target}.`);
+  }
+
+  if (!stats.isDirectory()) {
+    throw new CmsError('VALIDATION_FAILED', `Trash entry "${safe}" is not a directory.`);
+  }
+
+  await rm(target, { recursive: true, force: true });
+
+  return { name: safe };
+}
+
+/**
+ * Permanently remove everything in the trash.
+ *
+ * Each entry is removed individually so one unreadable entry cannot silently
+ * leave the rest behind, and the count reports what actually went.
+ */
+export async function emptyTrash(paths: ContentPaths): Promise<{ removed: number }> {
+  const entries = await listTrash(paths);
+
+  let removed = 0;
+  for (const entry of entries) {
+    await removeTrashEntry(paths, entry.name);
+    removed += 1;
+  }
+
+  return { removed };
+}

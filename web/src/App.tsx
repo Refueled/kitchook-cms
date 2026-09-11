@@ -2,20 +2,24 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ApiError,
   createRecipe,
+  deleteImage,
   deleteRecipe,
+  emptyTrash,
   fetchInfo,
   fetchRecipe,
   fetchRecipes,
+  fetchTrash,
   imageUrl,
   patchBody,
   patchFrontmatter,
+  removeTrashEntry,
   renameRecipe,
   replaceRecipe,
   uploadImage,
 } from './api.ts';
 import { toFormState, type RecipeFormState } from './form.ts';
 import { describePlan, hasPendingChanges, planSave } from './save.ts';
-import type { BodySection, CookbookInfo, RecipeDetail, RecipeList } from './types.ts';
+import type { BodySection, CookbookInfo, RecipeDetail, RecipeList, TrashEntry } from './types.ts';
 import { BodyEditor } from './components/BodyEditor.tsx';
 import { FrontmatterEditor } from './components/FrontmatterEditor.tsx';
 import { RecipeListPane } from './components/RecipeListPane.tsx';
@@ -44,12 +48,14 @@ export default function App() {
   const [sections, setSections] = useState<BodySection[] | null>(null);
   const [initialSections, setInitialSections] = useState<BodySection[] | null>(null);
   const [repairText, setRepairText] = useState<string | null>(null);
+  const [trash, setTrash] = useState<TrashEntry[]>([]);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
 
   const refreshList = useCallback(async (): Promise<void> => {
-    const { data } = await fetchRecipes();
-    setList(data);
+    const [recipes, trashed] = await Promise.all([fetchRecipes(), fetchTrash()]);
+    setList(recipes.data);
+    setTrash(trashed.data.entries);
   }, []);
 
   /** Replace loaded state. Used when discarding edits, never on a conflict. */
@@ -81,7 +87,7 @@ export default function App() {
 
     void (async () => {
       try {
-        const [health, recipes] = await Promise.all([fetchInfo(), fetchRecipes()]);
+        const [health, recipes] = await Promise.all([fetchInfo(), fetchRecipes(), fetchTrash()]);
         if (cancelled) return;
 
         setInfo(health.data);
@@ -308,6 +314,77 @@ export default function App() {
     }
   }
 
+  async function removeImage(name: string): Promise<void> {
+    if (selected === null) return;
+
+    const confirmed = window.confirm(
+      `Permanently delete "${name}"?\n\n` +
+        'The trash covers deleted recipes, not images, so this removes the file outright. ' +
+        'Git history is the only way back.',
+    );
+    if (!confirmed) return;
+
+    setBusy(true);
+    try {
+      await deleteImage(selected, name, etag);
+
+      // Refresh the image list without replacing the form or the sections, so
+      // unsaved edits survive.
+      const fresh = await fetchRecipe(selected);
+      setDetail(fresh.data);
+
+      setNotice({
+        kind: 'ok',
+        title: `Deleted ${name}`,
+        detail: 'The file is gone from the recipe directory.',
+      });
+    } catch (error) {
+      setNotice({ kind: 'error', title: 'Could not delete image', detail: messageOf(error) });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function removeTrashed(name: string): Promise<void> {
+    const confirmed = window.confirm(
+      `Permanently delete the trashed recipe "${name}"?\n\nThis cannot be undone.`,
+    );
+    if (!confirmed) return;
+
+    setBusy(true);
+    try {
+      await removeTrashEntry(name);
+      await refreshList();
+      setNotice({ kind: 'ok', title: 'Removed from the trash', detail: name });
+    } catch (error) {
+      setNotice({ kind: 'error', title: 'Could not remove the entry', detail: messageOf(error) });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function emptyAllTrash(): Promise<void> {
+    const confirmed = window.confirm(
+      'Permanently delete everything in the trash?\n\nThis cannot be undone.',
+    );
+    if (!confirmed) return;
+
+    setBusy(true);
+    try {
+      const { data } = await emptyTrash();
+      await refreshList();
+      setNotice({
+        kind: 'ok',
+        title: 'Emptied the trash',
+        detail: `${data.removed} recipe${data.removed === 1 ? '' : 's'} permanently deleted.`,
+      });
+    } catch (error) {
+      setNotice({ kind: 'error', title: 'Could not empty the trash', detail: messageOf(error) });
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const frontmatterBroken = detail !== null && detail.frontmatterError !== null;
 
   return (
@@ -338,10 +415,13 @@ export default function App() {
         <RecipeListPane
           recipes={list.recipes}
           problems={list.problems}
+          trash={trash}
           selected={selected}
           busy={busy}
           onSelect={(slug) => void openRecipe(slug)}
           onCreate={(slug) => void create(slug)}
+          onRemoveTrashEntry={(name) => void removeTrashed(name)}
+          onEmptyTrash={() => void emptyAllTrash()}
         />
 
         <div className="editor-pane">
@@ -450,6 +530,7 @@ export default function App() {
                     onChange={setForm}
                     onUpload={(file) => void upload(file)}
                     onRename={(to) => void rename(to)}
+                    onDeleteImage={(name) => void removeImage(name)}
                   />
                 )
               )}

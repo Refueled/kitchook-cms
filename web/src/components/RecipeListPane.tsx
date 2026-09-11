@@ -1,13 +1,17 @@
 import { useState, type FormEvent } from 'react';
-import type { RecipeProblem, RecipeStatus, RecipeSummary } from '../types.ts';
+import type { RecipeProblem, RecipeStatus, RecipeSummary, TrashEntry } from '../types.ts';
+import { TrashPanel } from './TrashPanel.tsx';
 
 interface Props {
   recipes: RecipeSummary[];
   problems: RecipeProblem[];
+  trash: TrashEntry[];
   selected: string | null;
   busy: boolean;
   onSelect: (slug: string) => void;
   onCreate: (slug: string) => void;
+  onRemoveTrashEntry: (name: string) => void;
+  onEmptyTrash: () => void;
 }
 
 const STATUS_FILTERS: Array<{ value: 'all' | RecipeStatus; label: string }> = [
@@ -17,7 +21,17 @@ const STATUS_FILTERS: Array<{ value: 'all' | RecipeStatus; label: string }> = [
   { value: 'archived', label: 'Archived' },
 ];
 
-export function RecipeListPane({ recipes, problems, selected, busy, onSelect, onCreate }: Props) {
+export function RecipeListPane({
+  recipes,
+  problems,
+  trash,
+  selected,
+  busy,
+  onSelect,
+  onCreate,
+  onRemoveTrashEntry,
+  onEmptyTrash,
+}: Props) {
   const [filter, setFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | RecipeStatus>('all');
   const [newSlug, setNewSlug] = useState('');
@@ -163,6 +177,13 @@ export function RecipeListPane({ recipes, problems, selected, busy, onSelect, on
           </div>
         )}
       </div>
+
+      <TrashPanel
+        entries={trash}
+        busy={busy}
+        onRemove={onRemoveTrashEntry}
+        onEmpty={onEmptyTrash}
+      />
     </div>
   );
 }

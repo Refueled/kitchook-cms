@@ -15,6 +15,7 @@ interface Props {
   onChange: (next: RecipeFormState) => void;
   onUpload: (file: File) => void;
   onRename: (to: string) => void;
+  onDeleteImage: (name: string) => void;
 }
 
 const STATUSES: RecipeStatus[] = ['active', 'draft', 'archived'];
@@ -30,6 +31,7 @@ export function FrontmatterEditor({
   onChange,
   onUpload,
   onRename,
+  onDeleteImage,
 }: Props) {
   const fileInput = useRef<HTMLInputElement>(null);
   const [slugDraft, setSlugDraft] = useState(slug);
@@ -241,59 +243,99 @@ export function FrontmatterEditor({
       </section>
 
       <section className="section">
-        <h2 className="section__title">Image</h2>
-        <div className="image-field">
-          {form.image === '' ? (
-            <div className="image-preview image-preview--empty">No image</div>
-          ) : (
-            <img className="image-preview" src={imageUrlFor(form.image)} alt="" />
+        <h2 className="section__title">Images</h2>
+        <p className="section__note">
+          Files stored beside <span className="mono">recipe.md</span>. The recipe image is used on
+          cards and in search, and a missing file fails the build, so it cannot be deleted until the
+          field is cleared.
+        </p>
+
+        {imageMissing && (
+          <p className="section__note">
+            <strong>{form.image}</strong> is referenced but not present in this directory. Upload it
+            or clear the recipe image before building.
+          </p>
+        )}
+
+        <ul className="image-list">
+          {form.image !== '' && imageMissing && (
+            <li className="image-row">
+              <span className="image-thumb image-thumb--missing" aria-hidden="true">
+                ?
+              </span>
+              <span className="image-row__name mono">{form.image}</span>
+              <span className="badge badge--problem">Referenced, missing</span>
+            </li>
           )}
 
-          <div className="field" style={{ flex: 1 }}>
-            <label htmlFor="fm-image">Image file</label>
-            <select
-              id="fm-image"
-              value={imageMissing ? '' : form.image}
-              disabled={disabled}
-              onChange={(event) => set('image', event.target.value)}
-            >
-              <option value="">(none)</option>
-              {images.map((name) => (
-                <option key={name} value={name}>
-                  {name}
-                </option>
-              ))}
-            </select>
+          {images.map((name) => {
+            const isRecipeImage = form.image === name;
 
-            {imageMissing ? (
-              <span className="field__hint">
-                <strong>{form.image}</strong> is not present in this recipe directory. The build
-                fails on a missing image, so upload it or clear the field.
-              </span>
-            ) : (
-              <span className="field__hint">
-                The file must sit beside recipe.md. Images are never deleted from here.
-              </span>
-            )}
+            return (
+              <li className="image-row" key={name}>
+                <img className="image-thumb" src={imageUrlFor(name)} alt="" />
+                <span className="image-row__name mono">{name}</span>
 
-            <div>
-              <input
-                ref={fileInput}
-                type="file"
-                accept="image/png,image/jpeg,image/webp,image/avif,image/gif"
-                onChange={handleFile}
-                style={{ display: 'none' }}
-              />
-              <button
-                type="button"
-                className="button button--quiet"
-                disabled={disabled}
-                onClick={() => fileInput.current?.click()}
-              >
-                Upload image
-              </button>
-            </div>
-          </div>
+                {isRecipeImage ? (
+                  <span className="badge badge--active">Recipe image</span>
+                ) : (
+                  <button
+                    type="button"
+                    className="button button--quiet"
+                    disabled={disabled}
+                    onClick={() => set('image', name)}
+                  >
+                    Use
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  className="icon-button"
+                  disabled={disabled || isRecipeImage}
+                  aria-label={`Delete ${name}`}
+                  title={
+                    isRecipeImage
+                      ? 'Clear the recipe image before deleting this file'
+                      : `Delete ${name} permanently`
+                  }
+                  onClick={() => onDeleteImage(name)}
+                >
+                  ×
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+
+        {images.length === 0 && !imageMissing && (
+          <p className="empty">No images in this recipe directory yet.</p>
+        )}
+
+        <div className="inline-row">
+          <input
+            ref={fileInput}
+            type="file"
+            accept="image/png,image/jpeg,image/webp,image/avif,image/gif"
+            onChange={handleFile}
+            style={{ display: 'none' }}
+          />
+          <button
+            type="button"
+            className="button"
+            disabled={disabled}
+            onClick={() => fileInput.current?.click()}
+          >
+            Upload image
+          </button>
+          <button
+            type="button"
+            className="button button--quiet"
+            disabled={disabled || form.image === ''}
+            onClick={() => set('image', '')}
+          >
+            Clear recipe image
+          </button>
         </div>
       </section>
 

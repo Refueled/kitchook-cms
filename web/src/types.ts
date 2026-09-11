@@ -42,6 +42,13 @@ export interface RecipeProblem {
   reason: string;
 }
 
+export interface TrashEntry {
+  /** Directory name in the trash, which identifies it for removal. */
+  name: string;
+  slug: string;
+  deletedAt: string | null;
+}
+
 export interface RecipeList {
   recipes: RecipeSummary[];
   problems: RecipeProblem[];

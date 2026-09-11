@@ -509,34 +509,7 @@ button {
   outline: none;
 }
 
-/* ---------------------------------------------------------------- images -- */
-
-.image-field {
-  display: flex;
-  gap: 0.9rem;
-  align-items: flex-start;
-}
-
-.image-preview {
-  width: 8rem;
-  height: 6rem;
-  border: 2px solid var(--ink);
-  background: var(--paper);
-  object-fit: cover;
-  flex: none;
-}
-
-.image-preview--empty {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--muted);
-  font-size: 0.7rem;
-  text-align: center;
-  padding: 0.4rem;
-}
-
-/* ----------------------------------------------------------------- misc -- */
+/* ---------------------------------------------------------------- misc -- */
 
 .empty {
   padding: 2rem 1.5rem;
@@ -564,6 +537,97 @@ button {
 
 .inline-row input {
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
+/* --------------------------------------------------------------- images -- */
+
+.image-list {
+  list-style: none;
+  margin: 0 0 0.7rem;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.image-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.35rem;
+  border: 2px solid color-mix(in srgb, var(--border) 30%, transparent);
+}
+
+.image-thumb {
+  width: 4rem;
+  height: 3rem;
+  flex: none;
+  object-fit: cover;
+  border: 1.5px solid var(--border);
+  background: var(--paper);
+}
+
+.image-thumb--missing {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--coral);
+  font-weight: 750;
+}
+
+.image-row__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.8rem;
+}
+
+/* ---------------------------------------------------------------- trash -- */
+
+.trash {
+  border-top: 1px solid color-mix(in srgb, var(--border) 25%, transparent);
+  padding: 0.6rem 0.9rem 0.9rem;
+}
+
+.trash > summary {
+  cursor: pointer;
+  font-family: var(--font-display);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.trash__list {
+  list-style: none;
+  margin: 0.5rem 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.trash__row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.trash__slug {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.76rem;
+}
+
+.trash__time {
+  color: var(--muted);
+  font-size: 0.7rem;
 }
 
 .repair-editor {

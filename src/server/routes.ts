@@ -17,6 +17,7 @@ import {
 import { parseBody } from '../core/recipe-body.ts';
 import {
   deleteRecipe,
+  deleteRecipeImage,
   inspectRecipeTree,
   listRecipeImages,
   patchRecipeBody,
@@ -27,6 +28,7 @@ import {
   writeRecipeDocument,
   writeRecipeImage,
 } from '../core/recipes.ts';
+import { emptyTrash, listTrash, removeTrashEntry } from '../core/trash.ts';
 import { serveStatic, type StaticAssets } from './static.ts';
 import {
   BINARY_BODY_LIMIT,
@@ -368,6 +370,38 @@ const ROUTES: Route[] = [
         etag: snapshot.etag,
         'cache-control': 'private, max-age=0, must-revalidate',
       });
+    },
+  },
+  {
+    method: 'DELETE',
+    pattern: /^\/api\/recipes\/([^/]+)\/images\/([^/]+)$/,
+    async handler({ req, res, paths, params }) {
+      const slug = assertValidSlug(params[0]);
+      const name = assertImageFileName(params[1]);
+      const precondition = readPrecondition(req, { require: true });
+
+      sendJson(res, 200, await deleteRecipeImage(paths, slug, name, precondition.expectedEtag));
+    },
+  },
+  {
+    method: 'GET',
+    pattern: /^\/api\/trash$/,
+    async handler({ res, paths }) {
+      sendJson(res, 200, { entries: await listTrash(paths) });
+    },
+  },
+  {
+    method: 'DELETE',
+    pattern: /^\/api\/trash$/,
+    async handler({ res, paths }) {
+      sendJson(res, 200, await emptyTrash(paths));
+    },
+  },
+  {
+    method: 'DELETE',
+    pattern: /^\/api\/trash\/([^/]+)$/,
+    async handler({ res, paths, params }) {
+      sendJson(res, 200, await removeTrashEntry(paths, params[0] ?? ''));
     },
   },
 ];

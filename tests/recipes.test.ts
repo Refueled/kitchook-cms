@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import { readFile, readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   deleteRecipe,
+  deleteRecipeImage,
   inspectRecipeTree,
   recipeDirectory,
   recipeDocumentPath,
@@ -259,4 +260,91 @@ test('renaming validates both slugs', async (t) => {
   expectSyncError('SLUG_INVALID', () => recipeDirectory(paths, '../escape'));
   await expectAsyncError('SLUG_INVALID', () => renameRecipe(paths, 'a-recipe', '../escape', etag));
   await expectAsyncError('SLUG_INVALID', () => renameRecipe(paths, 'a-recipe', 'Bad Slug', etag));
+});
+
+const WITH_IMAGE = '---\ntitle: With Image\nimage: hero.jpg\n---\n\n## Ingredients\n\n- a\n';
+
+async function withImages(t: TestContext) {
+  const fixture = await createContentDirectory({ recipes: { 'a-recipe': WITH_IMAGE } });
+  t.after(() => fixture.cleanup());
+  await fixture.writeRecipe('a-recipe', 'binary', 'hero.jpg');
+  await fixture.writeRecipe('a-recipe', 'binary', 'extra.png');
+
+  const paths = await resolveContentPaths({ contentDir: fixture.root });
+  return { fixture, paths };
+}
+
+test('an unreferenced image can be deleted', async (t) => {
+  const { fixture, paths } = await withImages(t);
+
+  const result = await deleteRecipeImage(paths, 'a-recipe', 'extra.png', await etagOf(paths, 'a-recipe'));
+
+  assert.deepEqual(result, { slug: 'a-recipe', name: 'extra.png' });
+  await assert.rejects(() => stat(join(fixture.recipesDir, 'a-recipe', 'extra.png')));
+
+  // The referenced image and the document are untouched.
+  assert.equal((await stat(join(fixture.recipesDir, 'a-recipe', 'hero.jpg'))).isFile(), true);
+  assert.equal(await readFile(join(fixture.recipesDir, 'a-recipe', 'recipe.md'), 'utf8'), WITH_IMAGE);
+});
+
+test('the image named by the frontmatter cannot be deleted', async (t) => {
+  const { fixture, paths } = await withImages(t);
+  const etag = await etagOf(paths, 'a-recipe');
+
+  // A missing referenced image fails the build, so this is refused outright.
+  await expectAsyncError('IN_USE', () => deleteRecipeImage(paths, 'a-recipe', 'hero.jpg', etag));
+
+  assert.equal((await stat(join(fixture.recipesDir, 'a-recipe', 'hero.jpg'))).isFile(), true);
+});
+
+test('deleting a missing image reports not found', async (t) => {
+  const { paths } = await withImages(t);
+  const etag = await etagOf(paths, 'a-recipe');
+
+  await expectAsyncError('NOT_FOUND', () =>
+    deleteRecipeImage(paths, 'a-recipe', 'absent.png', etag),
+  );
+});
+
+test('deleting an image requires a matching entity tag', async (t) => {
+  const { fixture, paths } = await withImages(t);
+
+  await expectAsyncError('VALIDATION_FAILED', () =>
+    deleteRecipeImage(paths, 'a-recipe', 'extra.png', null),
+  );
+  await expectAsyncError('CONFLICT', () =>
+    deleteRecipeImage(paths, 'a-recipe', 'extra.png', '"stale"'),
+  );
+
+  assert.equal((await stat(join(fixture.recipesDir, 'a-recipe', 'extra.png'))).isFile(), true);
+});
+
+test('an image cannot be deleted when the frontmatter cannot be checked', async (t) => {
+  const fixture = await createContentDirectory({
+    recipes: { 'a-recipe': '---\ntitle: X\nsurprise: true\n---\n\n- a\n' },
+  });
+  t.after(() => fixture.cleanup());
+  await fixture.writeRecipe('a-recipe', 'binary', 'extra.png');
+
+  const paths = await resolveContentPaths({ contentDir: fixture.root });
+  const etag = await etagOf(paths, 'a-recipe');
+
+  // Without a readable block the manager cannot tell whether the file is referenced.
+  await expectAsyncError('VALIDATION_FAILED', () =>
+    deleteRecipeImage(paths, 'a-recipe', 'extra.png', etag),
+  );
+
+  assert.equal((await stat(join(fixture.recipesDir, 'a-recipe', 'extra.png'))).isFile(), true);
+});
+
+test('only image files can be deleted from a recipe directory', async (t) => {
+  const { paths } = await withImages(t);
+  const etag = await etagOf(paths, 'a-recipe');
+
+  await expectAsyncError('FILENAME_INVALID', () =>
+    deleteRecipeImage(paths, 'a-recipe', 'recipe.md', etag),
+  );
+  await expectAsyncError('FILENAME_INVALID', () =>
+    deleteRecipeImage(paths, 'a-recipe', '../escape.png', etag),
+  );
 });

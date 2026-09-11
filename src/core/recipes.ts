@@ -1,4 +1,4 @@
-import { mkdir, readdir, rename, stat } from 'node:fs/promises';
+import { mkdir, readdir, rename, stat, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isValidRecipeSlug } from '@kitchook/recipe-schema';
 import { CmsError } from './errors.ts';
@@ -10,6 +10,7 @@ import {
   assertWritable,
 } from './paths.ts';
 import {
+  readFileSnapshot,
   readTextFileSnapshot,
   writeBinaryFile,
   writeTextFile,
@@ -310,6 +311,76 @@ export async function writeRecipeImage(
   options: WriteOptions,
 ): Promise<FileSnapshot> {
   return writeBinaryFile(paths.root, recipeImagePath(paths, slug, fileName), data, options);
+}
+
+export interface DeletedImage {
+  slug: string;
+  name: string;
+}
+
+/**
+ * Permanently remove an image from a recipe directory.
+ *
+ * Two situations are refused rather than risked. An image named by the recipe's
+ * `image` field cannot be deleted, because the generator fails a build when the
+ * referenced file is missing, so that field must be cleared first. And a recipe
+ * whose frontmatter does not parse cannot be checked at all, so deletion is
+ * refused instead of possibly leaving a dangling reference.
+ *
+ * The precondition is the recipe document's entity tag, which proves the caller
+ * is looking at the current recipe. Image bytes change only through an explicit
+ * upload, which is itself guarded by the image's own tag.
+ */
+export async function deleteRecipeImage(
+  paths: ContentPaths,
+  slug: string,
+  fileName: string,
+  expectedEtag: string | null,
+): Promise<DeletedImage> {
+  const path = recipeImagePath(paths, slug, fileName);
+
+  if (expectedEtag === null) {
+    throw new CmsError(
+      'VALIDATION_FAILED',
+      'Deleting an image requires the entity tag from a prior read of the recipe.',
+    );
+  }
+
+  const document = await readTextFileSnapshot(recipeDocumentPath(paths, slug));
+
+  if (!document.exists) {
+    throw new CmsError('NOT_FOUND', `Recipe "${slug}" has no ${RECIPE_DOCUMENT_NAME}.`);
+  }
+
+  assertUnchanged(document, expectedEtag);
+
+  const read = readFrontmatter(document.text ?? '');
+  if (read.error !== null) {
+    throw new CmsError(
+      'VALIDATION_FAILED',
+      `Recipe "${slug}" frontmatter does not parse, so its image references cannot be checked: ${read.error}`,
+    );
+  }
+
+  if (read.view?.image === fileName) {
+    // A state conflict rather than a failed precondition: the request is
+    // well-formed and current, it simply contradicts what the recipe says.
+    throw new CmsError(
+      'IN_USE',
+      `"${fileName}" is the recipe's image. Clear the image field before deleting the file, because a missing referenced image fails the build.`,
+    );
+  }
+
+  await assertRealPathWithin(paths.root, path);
+
+  const snapshot = await readFileSnapshot(path);
+  if (!snapshot.exists) {
+    throw new CmsError('NOT_FOUND', `Image "${fileName}" was not found in recipe "${slug}".`);
+  }
+
+  await unlink(path);
+
+  return { slug, name: fileName };
 }
 
 export interface RenamedRecipe {

@@ -20,6 +20,8 @@ export type CmsErrorCode =
   | 'ALREADY_EXISTS'
   /** The file changed on disk after it was loaded. */
   | 'CONFLICT'
+  /** The request contradicts the current state, such as deleting an image a recipe still points at. */
+  | 'IN_USE'
   /** Data is well-formed but violates the content contracts. */
   | 'VALIDATION_FAILED';
 
@@ -32,6 +34,7 @@ const STATUS: Record<CmsErrorCode, number> = {
   NOT_FOUND: 404,
   ALREADY_EXISTS: 409,
   CONFLICT: 409,
+  IN_USE: 409,
   VALIDATION_FAILED: 422,
 };
 

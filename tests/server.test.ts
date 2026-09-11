@@ -432,6 +432,116 @@ test('renaming requires a matching entity tag and a valid target slug', async (t
   assert.equal(await readFile(recipeFile(fixture), 'utf8'), before);
 });
 
+test('deleting a recipe moves it into the trash, which can be listed and emptied', async (t) => {
+  const { server } = await withServer(t, { recipes: { one: RICH_RECIPE, two: RICH_RECIPE } });
+
+  const empty = (await (await api(server, '/api/trash')).json()) as { entries: unknown[] };
+  assert.deepEqual(empty.entries, []);
+
+  await api(server, '/api/recipes/one', { method: 'DELETE' });
+  await api(server, '/api/recipes/two', { method: 'DELETE' });
+
+  const listed = (await (await api(server, '/api/trash')).json()) as {
+    entries: Array<{ name: string; slug: string }>;
+  };
+  assert.deepEqual(
+    listed.entries.map((entry) => entry.slug).sort(),
+    ['one', 'two'],
+  );
+
+  const target = listed.entries[0];
+  assert.ok(target);
+
+  const removed = await api(server, `/api/trash/${encodeURIComponent(target.name)}`, {
+    method: 'DELETE',
+  });
+  assert.equal(removed.status, 200);
+
+  const afterOne = (await (await api(server, '/api/trash')).json()) as { entries: unknown[] };
+  assert.equal(afterOne.entries.length, 1);
+
+  const emptied = await api(server, '/api/trash', { method: 'DELETE' });
+  assert.equal(emptied.status, 200);
+  assert.deepEqual(await emptied.json(), { removed: 1 });
+
+  const afterAll = (await (await api(server, '/api/trash')).json()) as { entries: unknown[] };
+  assert.deepEqual(afterAll.entries, []);
+});
+
+test('a trash entry name cannot reach outside the trash directory', async (t) => {
+  const { server } = await withServer(t);
+
+  // Encoded separators survive URL parsing and reach the name check.
+  for (const name of ['..%2Fescape', 'nested%2Fentry', 'a%2F..%2Fb']) {
+    const response = await api(server, `/api/trash/${name}`, { method: 'DELETE' });
+    assert.equal(response.status, 400, name);
+    assert.equal((await errorOf(response)).code, 'FILENAME_INVALID', name);
+  }
+
+  // A segment that is exactly a dot is removed by URL parsing before routing, so
+  // the path collapses to the collection. That is a 404, not a traversal.
+  for (const name of ['.', '%2e', '%2e%2e']) {
+    const collapsed = await api(server, `/api/trash/${name}`, { method: 'DELETE' });
+    assert.equal(collapsed.status, 404, name);
+  }
+});
+
+test('an unreferenced image can be deleted through the API', async (t) => {
+  const { fixture, server } = await withRichRecipe(t);
+  await fixture.writeRecipe('chicken-tikka-masala', 'binary', 'extra.png');
+
+  const etag = (await api(server, '/api/recipes/chicken-tikka-masala')).headers.get('etag');
+  assert.ok(etag);
+
+  const response = await api(server, '/api/recipes/chicken-tikka-masala/images/extra.png', {
+    method: 'DELETE',
+    headers: { 'if-match': etag },
+  });
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { slug: 'chicken-tikka-masala', name: 'extra.png' });
+
+  await assert.rejects(() =>
+    stat(join(fixture.recipesDir, 'chicken-tikka-masala', 'extra.png')),
+  );
+});
+
+test('the image named by the frontmatter cannot be deleted through the API', async (t) => {
+  const { fixture, server } = await withRichRecipe(t);
+  const etag = (await api(server, '/api/recipes/chicken-tikka-masala')).headers.get('etag');
+  assert.ok(etag);
+
+  const response = await api(server, '/api/recipes/chicken-tikka-masala/images/hero.jpg', {
+    method: 'DELETE',
+    headers: { 'if-match': etag },
+  });
+
+  assert.equal(response.status, 409);
+  assert.match((await errorOf(response)).message, /image field/i);
+  assert.equal(
+    (await stat(join(fixture.recipesDir, 'chicken-tikka-masala', 'hero.jpg'))).isFile(),
+    true,
+  );
+});
+
+test('deleting an image requires a precondition and a real image name', async (t) => {
+  const { server } = await withRichRecipe(t);
+  const etag = (await api(server, '/api/recipes/chicken-tikka-masala')).headers.get('etag');
+  assert.ok(etag);
+
+  const missing = await api(server, '/api/recipes/chicken-tikka-masala/images/extra.png', {
+    method: 'DELETE',
+  });
+  assert.equal(missing.status, 428);
+
+  const notAnImage = await api(server, '/api/recipes/chicken-tikka-masala/images/recipe.md', {
+    method: 'DELETE',
+    headers: { 'if-match': etag },
+  });
+  assert.equal(notAnImage.status, 400);
+  assert.equal((await errorOf(notAnImage)).code, 'FILENAME_INVALID');
+});
+
 test('a create that supplies its own text is validated too', async (t) => {
   const { server } = await withServer(t);
 

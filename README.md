@@ -86,6 +86,10 @@ npm run cms -- serve --content-dir ../my-cookbook
 | `DELETE` | `/api/recipes/:slug` | Move a recipe to the manager trash. |
 | `POST` | `/api/recipes/:slug/images?name=<file>` | Upload an image; the raw bytes are the body. |
 | `GET` | `/api/recipes/:slug/images/:name` | Serve an image. |
+| `DELETE` | `/api/recipes/:slug/images/:name` | Permanently delete an unreferenced image. |
+| `GET` | `/api/trash` | List soft-deleted recipes. |
+| `DELETE` | `/api/trash` | Permanently delete everything in the trash. |
+| `DELETE` | `/api/trash/:name` | Permanently delete one trashed recipe. |
 
 ### Concurrency
 
@@ -150,9 +154,10 @@ The server serves the built assets at the same origin as the API and falls back 
 - Edits the recipe body as structure rather than prose: ingredient groups and items, instruction groups and steps, and notes or variations as lists. Items can be added, removed, and reordered.
 - Creates recipes from a slug, scaffolded with the conventional sections and left as a draft.
 - Uploads and selects images, and warns when the referenced image does not exist.
+- Deletes an unreferenced image, refusing when the recipe's `image` field names it because a missing referenced file fails the build.
 - Renames a recipe's slug, behind a confirmation that names the URL change. The destination must be free, so a rename never overwrites another recipe.
 - Repairs a recipe whose frontmatter does not parse: the block and the error are shown, and the document is editable in place. The whole file is shown so a missing or malformed delimiter can be fixed too.
-- Soft-deletes to the manager trash.
+- Soft-deletes recipes to a trash, which can be inspected, emptied entry by entry, or emptied entirely.
 
 ### How the body is understood
 
@@ -169,9 +174,9 @@ A section is only offered as structure when every line matches that shape. A hea
 
 ### What it does not do yet
 
-- Trash cannot be emptied or permanently deleted, and images cannot be deleted.
 - A valid recipe's body and frontmatter cannot be edited as raw Markdown. Raw editing is currently reserved for repair, so the structured controls are always the path taken.
 - Renaming has no companion for existing links. Recipe aliases feed search only, so nothing in the content preserves a link to a previous URL.
+- Undoing a delete requires emptying nothing and moving the directory back by hand, or restoring from Git. There is no restore action.
 
 ### Why the diffs stay small
 
@@ -182,6 +187,22 @@ Body saves work the same way at section granularity: only sections whose content
 Two YAML defaults would otherwise churn every file: folding long values at 80 columns, and appending a trailing newline. Both are disabled, which makes re-rendering unmodified source byte-identical. A save that changes one field changes exactly one line, and a save that changes nothing does not rewrite the file at all.
 
 When a file changes underneath you, the save is refused rather than silently clobbering. Because every write is a patch, saving again merges your changes on top of the newer version instead of discarding either side.
+
+## Troubleshooting
+
+### `Could not find requested image` after building a different content directory
+
+The generator caches processed images under `node_modules/.astro` in the generator
+checkout. Building two different content directories in the same checkout leaves
+stale absolute paths in that cache, so the next build reports a missing image
+that does exist on disk. Clear the caches and rebuild:
+
+```sh
+rm -rf node_modules/.astro .astro
+```
+
+This is a generator cache behaviour, not something the manager causes: deleting an
+image through the manager and rebuilding is fine, including with a warm cache.
 
 ## Layout
 

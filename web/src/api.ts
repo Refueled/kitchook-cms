@@ -5,6 +5,7 @@ import type {
   FrontmatterView,
   RecipeDetail,
   RecipeList,
+  TrashEntry,
 } from './types.ts';
 
 /**
@@ -201,4 +202,33 @@ export async function uploadImage(slug: string, file: File): Promise<string> {
 
 export function imageUrl(slug: string, name: string): string {
   return `/api/recipes/${encodeURIComponent(slug)}/images/${encodeURIComponent(name)}`;
+}
+
+/**
+ * Permanently remove an image. The server refuses when the recipe's `image`
+ * field names it, because a missing referenced file fails the build.
+ */
+export function deleteImage(
+  slug: string,
+  name: string,
+  etag: string | null,
+): Promise<Envelope<{ slug: string; name: string }>> {
+  return send(`/api/recipes/${encodeURIComponent(slug)}/images/${encodeURIComponent(name)}`, {
+    method: 'DELETE',
+    headers: etag === null ? {} : { 'if-match': etag },
+  });
+}
+
+export function fetchTrash(): Promise<Envelope<{ entries: TrashEntry[] }>> {
+  return send<{ entries: TrashEntry[] }>('/api/trash');
+}
+
+/** Permanently remove one trashed recipe. */
+export function removeTrashEntry(name: string): Promise<Envelope<{ name: string }>> {
+  return send(`/api/trash/${encodeURIComponent(name)}`, { method: 'DELETE' });
+}
+
+/** Permanently remove everything in the trash. */
+export function emptyTrash(): Promise<Envelope<{ removed: number }>> {
+  return send('/api/trash', { method: 'DELETE' });
 }
