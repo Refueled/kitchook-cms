@@ -82,6 +82,7 @@ npm run cms -- serve --content-dir ../my-cookbook
 | `PUT` | `/api/recipes/:slug` | Replace a recipe's Markdown wholesale; validated before writing. |
 | `PUT` | `/api/recipes/:slug/frontmatter` | Patch named frontmatter fields. |
 | `PUT` | `/api/recipes/:slug/body` | Patch body sections, keyed by section index. |
+| `POST` | `/api/recipes/:slug/rename` | Rename the recipe slug, which changes its published URL. |
 | `DELETE` | `/api/recipes/:slug` | Move a recipe to the manager trash. |
 | `POST` | `/api/recipes/:slug/images?name=<file>` | Upload an image; the raw bytes are the body. |
 | `GET` | `/api/recipes/:slug/images/:name` | Serve an image. |
@@ -149,6 +150,7 @@ The server serves the built assets at the same origin as the API and falls back 
 - Edits the recipe body as structure rather than prose: ingredient groups and items, instruction groups and steps, and notes or variations as lists. Items can be added, removed, and reordered.
 - Creates recipes from a slug, scaffolded with the conventional sections and left as a draft.
 - Uploads and selects images, and warns when the referenced image does not exist.
+- Renames a recipe's slug, behind a confirmation that names the URL change. The destination must be free, so a rename never overwrites another recipe.
 - Repairs a recipe whose frontmatter does not parse: the block and the error are shown, and the document is editable in place. The whole file is shown so a missing or malformed delimiter can be fixed too.
 - Soft-deletes to the manager trash.
 
@@ -167,9 +169,9 @@ A section is only offered as structure when every line matches that shape. A hea
 
 ### What it does not do yet
 
-- Slugs cannot be renamed, because the directory name is the published URL.
 - Trash cannot be emptied or permanently deleted, and images cannot be deleted.
 - A valid recipe's body and frontmatter cannot be edited as raw Markdown. Raw editing is currently reserved for repair, so the structured controls are always the path taken.
+- Renaming has no companion for existing links. Recipe aliases feed search only, so nothing in the content preserves a link to a previous URL.
 
 ### Why the diffs stay small
 

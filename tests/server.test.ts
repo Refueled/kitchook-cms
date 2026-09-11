@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import { request as httpRequest } from 'node:http';
-import { readFile, readdir } from 'node:fs/promises';
+import { readFile, readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { startServer, type RunningServer } from '../src/server/server.ts';
 import { createContentDirectory, type ContentFixture, type FixtureOptions } from './fixtures.ts';
@@ -333,6 +333,103 @@ test('a broken recipe is repaired through a whole-document write', async (t) => 
   const afterBody = (await after.json()) as { frontmatter: { title: string } | null; frontmatterError: string | null };
   assert.equal(afterBody.frontmatterError, null);
   assert.equal(afterBody.frontmatter?.title, 'Broken Recipe');
+});
+
+test('renaming a recipe moves the directory and reports both URLs', async (t) => {
+  const { fixture, server } = await withRichRecipe(t);
+  const etag = (await api(server, '/api/recipes/chicken-tikka-masala')).headers.get('etag');
+  assert.ok(etag);
+
+  const response = await json(
+    server,
+    '/api/recipes/chicken-tikka-masala/rename',
+    'POST',
+    { to: 'tikka-masala' },
+    { 'if-match': etag },
+  );
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    from: 'chicken-tikka-masala',
+    to: 'tikka-masala',
+    previousUrl: '/recipes/chicken-tikka-masala/',
+    url: '/recipes/tikka-masala/',
+  });
+
+  await assert.rejects(() => stat(join(fixture.recipesDir, 'chicken-tikka-masala')));
+  assert.equal(await readFile(recipeFile(fixture, 'tikka-masala'), 'utf8'), RICH_RECIPE);
+
+  const list = (await (await api(server, '/api/recipes')).json()) as {
+    recipes: Array<{ slug: string }>;
+  };
+  assert.deepEqual(
+    list.recipes.map((entry) => entry.slug),
+    ['tikka-masala'],
+  );
+});
+
+test('renaming into an occupied slug is refused', async (t) => {
+  const second = '---\ntitle: Two\n---\n\n- b\n';
+  const { fixture, server } = await withServer(t, { recipes: { one: RICH_RECIPE, two: second } });
+  const etag = (await api(server, '/api/recipes/one')).headers.get('etag');
+  assert.ok(etag);
+
+  const response = await json(
+    server,
+    '/api/recipes/one/rename',
+    'POST',
+    { to: 'two' },
+    { 'if-match': etag },
+  );
+
+  assert.equal(response.status, 409);
+  assert.equal((await errorOf(response)).code, 'ALREADY_EXISTS');
+
+  // Both recipes survive untouched.
+  assert.equal(await readFile(recipeFile(fixture, 'one'), 'utf8'), RICH_RECIPE);
+  assert.equal(await readFile(recipeFile(fixture, 'two'), 'utf8'), second);
+});
+
+test('renaming requires a matching entity tag and a valid target slug', async (t) => {
+  const { fixture, server } = await withRichRecipe(t);
+  const before = await readFile(recipeFile(fixture), 'utf8');
+  const etag = (await api(server, '/api/recipes/chicken-tikka-masala')).headers.get('etag');
+  assert.ok(etag);
+
+  const missing = await json(server, '/api/recipes/chicken-tikka-masala/rename', 'POST', {
+    to: 'something-else',
+  });
+  assert.equal(missing.status, 428);
+
+  const stale = await json(
+    server,
+    '/api/recipes/chicken-tikka-masala/rename',
+    'POST',
+    { to: 'something-else' },
+    { 'if-match': '"stale"' },
+  );
+  assert.equal(stale.status, 412);
+
+  const badSlug = await json(
+    server,
+    '/api/recipes/chicken-tikka-masala/rename',
+    'POST',
+    { to: '../escape' },
+    { 'if-match': etag },
+  );
+  assert.equal(badSlug.status, 400);
+  assert.equal((await errorOf(badSlug)).code, 'SLUG_INVALID');
+
+  const same = await json(
+    server,
+    '/api/recipes/chicken-tikka-masala/rename',
+    'POST',
+    { to: 'chicken-tikka-masala' },
+    { 'if-match': etag },
+  );
+  assert.equal(same.status, 422);
+
+  assert.equal(await readFile(recipeFile(fixture), 'utf8'), before);
 });
 
 test('a create that supplies its own text is validated too', async (t) => {

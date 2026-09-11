@@ -112,6 +112,32 @@ export function deleteRecipe(slug: string): Promise<Envelope<{ slug: string; tra
   return send(`/api/recipes/${encodeURIComponent(slug)}`, { method: 'DELETE' });
 }
 
+export interface RenameResult {
+  from: string;
+  to: string;
+  previousUrl: string;
+  url: string;
+}
+
+/**
+ * Rename a recipe directory. This changes the published URL, so it is a
+ * deliberate action and the server refuses to overwrite an existing recipe.
+ */
+export function renameRecipe(
+  slug: string,
+  to: string,
+  etag: string | null,
+): Promise<Envelope<RenameResult>> {
+  return send<RenameResult>(`/api/recipes/${encodeURIComponent(slug)}/rename`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      ...(etag === null ? {} : { 'if-match': etag }),
+    },
+    body: JSON.stringify({ to }),
+  });
+}
+
 export interface PatchResult {
   slug: string;
   frontmatter: FrontmatterView;

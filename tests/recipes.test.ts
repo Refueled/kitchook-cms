@@ -9,6 +9,7 @@ import {
   recipeDocumentPath,
   recipeImagePath,
   readRecipeDocument,
+  renameRecipe,
   writeRecipeDocument,
   writeRecipeImage,
 } from '../src/core/recipes.ts';
@@ -179,4 +180,83 @@ test('deleting a recipe that does not exist reports not found', async (t) => {
 
   const paths = await resolveContentPaths({ contentDir: fixture.root });
   await expectAsyncError('NOT_FOUND', () => deleteRecipe(paths, 'absent-recipe'));
+});
+
+async function etagOf(paths: Awaited<ReturnType<typeof resolveContentPaths>>, slug: string): Promise<string> {
+  const snapshot = await readRecipeDocument(paths, slug);
+  assert.ok(snapshot.etag);
+  return snapshot.etag;
+}
+
+test('renaming moves the whole recipe directory', async (t) => {
+  const fixture = await createContentDirectory({ recipes: { 'old-name': '# Old\n' } });
+  t.after(() => fixture.cleanup());
+  await fixture.writeRecipe('old-name', 'binary', 'hero.jpg');
+
+  const paths = await resolveContentPaths({ contentDir: fixture.root });
+  const result = await renameRecipe(paths, 'old-name', 'new-name', await etagOf(paths, 'old-name'));
+
+  assert.deepEqual(result, { from: 'old-name', to: 'new-name' });
+  await assert.rejects(() => stat(join(fixture.recipesDir, 'old-name')));
+
+  const moved = await readdir(join(fixture.recipesDir, 'new-name'));
+  assert.deepEqual(moved.sort(), ['hero.jpg', 'recipe.md']);
+  assert.equal(await readFile(join(fixture.recipesDir, 'new-name', 'recipe.md'), 'utf8'), '# Old\n');
+});
+
+test('renaming refuses to overwrite an existing recipe', async (t) => {
+  const fixture = await createContentDirectory({ recipes: { 'one': '# One\n', 'two': '# Two\n' } });
+  t.after(() => fixture.cleanup());
+
+  const paths = await resolveContentPaths({ contentDir: fixture.root });
+  const etag = await etagOf(paths, 'one');
+
+  await expectAsyncError('ALREADY_EXISTS', () => renameRecipe(paths, 'one', 'two', etag));
+
+  // Both recipes are untouched.
+  assert.equal(await readFile(join(fixture.recipesDir, 'one', 'recipe.md'), 'utf8'), '# One\n');
+  assert.equal(await readFile(join(fixture.recipesDir, 'two', 'recipe.md'), 'utf8'), '# Two\n');
+});
+
+test('renaming a missing recipe reports not found', async (t) => {
+  const fixture = await createContentDirectory();
+  t.after(() => fixture.cleanup());
+
+  const paths = await resolveContentPaths({ contentDir: fixture.root });
+  await expectAsyncError('NOT_FOUND', () => renameRecipe(paths, 'absent', 'something', 'etag'));
+});
+
+test('renaming to the same slug is refused', async (t) => {
+  const fixture = await createContentDirectory({ recipes: { 'a-recipe': '# A\n' } });
+  t.after(() => fixture.cleanup());
+
+  const paths = await resolveContentPaths({ contentDir: fixture.root });
+  const etag = await etagOf(paths, 'a-recipe');
+
+  await expectAsyncError('VALIDATION_FAILED', () => renameRecipe(paths, 'a-recipe', 'a-recipe', etag));
+});
+
+test('renaming requires a matching entity tag', async (t) => {
+  const fixture = await createContentDirectory({ recipes: { 'a-recipe': '# A\n' } });
+  t.after(() => fixture.cleanup());
+
+  const paths = await resolveContentPaths({ contentDir: fixture.root });
+
+  await expectAsyncError('VALIDATION_FAILED', () => renameRecipe(paths, 'a-recipe', 'b-recipe', null));
+  await expectAsyncError('CONFLICT', () => renameRecipe(paths, 'a-recipe', 'b-recipe', '"stale"'));
+
+  // The directory was not moved.
+  assert.equal(await readFile(join(fixture.recipesDir, 'a-recipe', 'recipe.md'), 'utf8'), '# A\n');
+});
+
+test('renaming validates both slugs', async (t) => {
+  const fixture = await createContentDirectory({ recipes: { 'a-recipe': '# A\n' } });
+  t.after(() => fixture.cleanup());
+
+  const paths = await resolveContentPaths({ contentDir: fixture.root });
+  const etag = await etagOf(paths, 'a-recipe');
+
+  expectSyncError('SLUG_INVALID', () => recipeDirectory(paths, '../escape'));
+  await expectAsyncError('SLUG_INVALID', () => renameRecipe(paths, 'a-recipe', '../escape', etag));
+  await expectAsyncError('SLUG_INVALID', () => renameRecipe(paths, 'a-recipe', 'Bad Slug', etag));
 });

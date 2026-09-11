@@ -23,6 +23,7 @@ import {
   patchRecipeFrontmatter,
   readRecipeDocument,
   recipeImagePath,
+  renameRecipe,
   writeRecipeDocument,
   writeRecipeImage,
 } from '../core/recipes.ts';
@@ -291,6 +292,24 @@ const ROUTES: Route[] = [
         { slug, sections: result.sections, changed: result.changed },
         withEtag(result.etag),
       );
+    },
+  },
+  {
+    method: 'POST',
+    pattern: /^\/api\/recipes\/([^/]+)\/rename$/,
+    async handler({ req, res, paths, params }) {
+      const slug = assertValidSlug(params[0]);
+      const body = requireObjectBody(await readJson(req));
+      const to = assertValidSlug(body.to);
+      const precondition = readPrecondition(req, { require: true });
+
+      const result = await renameRecipe(paths, slug, to, precondition.expectedEtag);
+
+      sendJson(res, 200, {
+        ...result,
+        previousUrl: `/recipes/${result.from}/`,
+        url: `/recipes/${result.to}/`,
+      });
     },
   },
   {

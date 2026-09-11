@@ -1,29 +1,41 @@
-import { useRef, type ChangeEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import type { RecipeDifficulty, RecipeStatus } from '../types.ts';
 import type { RecipeFormState } from '../form.ts';
 import { TokenListInput } from './TokenListInput.tsx';
 
 interface Props {
+  /** The recipe directory name, which is also its published URL. */
+  slug: string;
   form: RecipeFormState;
   images: string[];
   disabled: boolean;
+  /** False while there are unsaved edits, which would be lost by renaming. */
+  canRename: boolean;
   imageUrlFor: (name: string) => string;
   onChange: (next: RecipeFormState) => void;
   onUpload: (file: File) => void;
+  onRename: (to: string) => void;
 }
 
 const STATUSES: RecipeStatus[] = ['active', 'draft', 'archived'];
 const DIFFICULTIES: RecipeDifficulty[] = ['easy', 'medium', 'hard'];
 
 export function FrontmatterEditor({
+  slug,
   form,
   images,
   disabled,
+  canRename,
   imageUrlFor,
   onChange,
   onUpload,
+  onRename,
 }: Props) {
   const fileInput = useRef<HTMLInputElement>(null);
+  const [slugDraft, setSlugDraft] = useState(slug);
+
+  // Keep the draft in step when the recipe changes, including after a rename.
+  useEffect(() => setSlugDraft(slug), [slug]);
 
   function set<K extends keyof RecipeFormState>(key: K, value: RecipeFormState[K]): void {
     onChange({ ...form, [key]: value });
@@ -36,6 +48,7 @@ export function FrontmatterEditor({
   }
 
   const imageMissing = form.image !== '' && !images.includes(form.image);
+  const nextSlug = slugDraft.trim();
 
   return (
     <>
@@ -51,9 +64,7 @@ export function FrontmatterEditor({
               disabled={disabled}
               onChange={(event) => set('title', event.target.value)}
             />
-            <span className="field__hint">
-              Required. The directory name stays the URL and cannot be edited here.
-            </span>
+            <span className="field__hint">Required.</span>
           </div>
 
           <div className="field">
@@ -66,6 +77,34 @@ export function FrontmatterEditor({
               onChange={(event) => set('description', event.target.value)}
             />
             <span className="field__hint">Shown on cards and in search results.</span>
+          </div>
+
+          <div className="field">
+            <label htmlFor="fm-slug">Slug</label>
+            <div className="inline-row">
+              <input
+                id="fm-slug"
+                type="text"
+                value={slugDraft}
+                disabled={disabled}
+                spellCheck={false}
+                onChange={(event) => setSlugDraft(event.target.value)}
+              />
+              <button
+                type="button"
+                className="button button--quiet"
+                disabled={disabled || !canRename || nextSlug === slug || nextSlug === ''}
+                onClick={() => onRename(nextSlug)}
+              >
+                Rename
+              </button>
+            </div>
+            <span className="field__hint">
+              The directory name is the published URL. Renaming moves{' '}
+              <span className="mono">/recipes/{slug}/</span> to{' '}
+              <span className="mono">/recipes/{nextSlug === '' ? '…' : nextSlug}/</span> and breaks
+              existing links. {canRename ? '' : 'Save your other changes first.'}
+            </span>
           </div>
         </div>
       </section>

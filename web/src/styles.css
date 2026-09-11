@@ -556,6 +556,16 @@ button {
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
 }
 
+.inline-row {
+  display: flex;
+  gap: 0.4rem;
+  align-items: center;
+}
+
+.inline-row input {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
 .repair-editor {
   width: 100%;
   min-height: 22rem;

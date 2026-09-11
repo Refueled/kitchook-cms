@@ -5,6 +5,7 @@ import { CmsError } from './errors.ts';
 import {
   RECIPE_DOCUMENT_NAME,
   assertImageFileName,
+  assertRealPathWithin,
   assertValidSlug,
   assertWritable,
 } from './paths.ts';
@@ -309,6 +310,69 @@ export async function writeRecipeImage(
   options: WriteOptions,
 ): Promise<FileSnapshot> {
   return writeBinaryFile(paths.root, recipeImagePath(paths, slug, fileName), data, options);
+}
+
+export interface RenamedRecipe {
+  from: string;
+  to: string;
+}
+
+/**
+ * Rename a recipe directory, which is also its published URL.
+ *
+ * The recipe must exist, its document must be unchanged since it was read, and
+ * the destination must not already hold a recipe. Nothing overwrites anything:
+ * a collision is an error rather than a merge.
+ *
+ * The old URL stops existing. Recipe aliases feed search only, so nothing in the
+ * content can preserve an existing link, which is why this is a deliberate
+ * action rather than a rename-on-title-change convenience.
+ */
+export async function renameRecipe(
+  paths: ContentPaths,
+  slug: string,
+  nextSlug: string,
+  expectedEtag: string | null,
+): Promise<RenamedRecipe> {
+  const from = recipeDirectory(paths, slug);
+  const to = recipeDirectory(paths, nextSlug);
+
+  if (slug === nextSlug) {
+    throw new CmsError('VALIDATION_FAILED', `Recipe "${slug}" already has that slug.`);
+  }
+
+  if (expectedEtag === null) {
+    throw new CmsError(
+      'VALIDATION_FAILED',
+      'Renaming requires the entity tag from a prior read, so the recipe cannot be renamed blind.',
+    );
+  }
+
+  const document = await readTextFileSnapshot(recipeDocumentPath(paths, slug));
+
+  if (!document.exists) {
+    throw new CmsError('NOT_FOUND', `Recipe "${slug}" has no ${RECIPE_DOCUMENT_NAME}.`);
+  }
+
+  assertUnchanged(document, expectedEtag);
+
+  let destination;
+  try {
+    destination = await stat(to);
+  } catch {
+    destination = null;
+  }
+
+  if (destination !== null) {
+    throw new CmsError('ALREADY_EXISTS', `A recipe already exists at "${nextSlug}".`);
+  }
+
+  assertWritable(paths.root, to);
+  await assertRealPathWithin(paths.root, to);
+
+  await rename(from, to);
+
+  return { from: slug, to: nextSlug };
 }
 
 /**

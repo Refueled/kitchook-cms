@@ -9,6 +9,7 @@ import {
   imageUrl,
   patchBody,
   patchFrontmatter,
+  renameRecipe,
   replaceRecipe,
   uploadImage,
 } from './api.ts';
@@ -218,6 +219,36 @@ export default function App() {
     }
   }
 
+  async function rename(to: string): Promise<void> {
+    if (selected === null) return;
+
+    const confirmed = window.confirm(
+      `Rename "${selected}" to "${to}"?\n\n` +
+        `The published URL changes from /recipes/${selected}/ to /recipes/${to}/. ` +
+        'Any existing link to the old URL will break.',
+    );
+    if (!confirmed) return;
+
+    setBusy(true);
+    try {
+      const { data } = await renameRecipe(selected, to, etag);
+
+      await refreshList();
+      // Loading the new slug clears the notice, so the confirmation is set after.
+      await openRecipe(data.to);
+
+      setNotice({
+        kind: 'ok',
+        title: `Renamed to ${data.to}`,
+        detail: `Published at ${data.url}. ${data.previousUrl} no longer exists.`,
+      });
+    } catch (error) {
+      setNotice({ kind: 'error', title: 'Rename failed', detail: messageOf(error) });
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function remove(): Promise<void> {
     if (selected === null) return;
     if (!window.confirm(`Move "${selected}" to the manager trash?`)) return;
@@ -410,12 +441,15 @@ export default function App() {
               ) : (
                 form !== null && (
                   <FrontmatterEditor
+                    slug={detail.slug}
                     form={form}
                     images={detail.images}
                     disabled={busy}
+                    canRename={!dirty}
                     imageUrlFor={(name) => imageUrl(detail.slug, name)}
                     onChange={setForm}
                     onUpload={(file) => void upload(file)}
+                    onRename={(to) => void rename(to)}
                   />
                 )
               )}
