@@ -12,14 +12,9 @@ import {
   replaceRecipe,
   uploadImage,
 } from './api.ts';
-import { buildPatch, toFormState, type RecipeFormState } from './form.ts';
-import type {
-  BodySection,
-  BodySectionContent,
-  CookbookInfo,
-  RecipeDetail,
-  RecipeList,
-} from './types.ts';
+import { toFormState, type RecipeFormState } from './form.ts';
+import { describePlan, hasPendingChanges, planSave } from './save.ts';
+import type { BodySection, CookbookInfo, RecipeDetail, RecipeList } from './types.ts';
 import { BodyEditor } from './components/BodyEditor.tsx';
 import { FrontmatterEditor } from './components/FrontmatterEditor.tsx';
 import { RecipeListPane } from './components/RecipeListPane.tsx';
@@ -106,138 +101,79 @@ export default function App() {
     };
   }, [openRecipe]);
 
-  const diff = useMemo(
-    () => (form === null || initial === null ? null : buildPatch(initial, form)),
-    [form, initial],
+  /**
+   * What a save would do. The decision lives in a tested pure function; this
+   * component only carries it out and reports the result.
+   */
+  const plan = useMemo(
+    () =>
+      planSave({
+        selected: selected !== null,
+        frontmatterBroken: detail !== null && detail.frontmatterError !== null,
+        repairText,
+        loadedText: detail?.text ?? null,
+        form,
+        initialForm: initial,
+        sections,
+        initialSections,
+      }),
+    [selected, detail, repairText, form, initial, sections, initialSections],
   );
 
-  /**
-   * Only sections whose content differs are sent, and the server rewrites only
-   * those sections. Every other section keeps its original text on disk.
-   */
-  const bodyPatch = useMemo((): Record<string, BodySectionContent> => {
-    if (sections === null || initialSections === null) return {};
-
-    const patch: Record<string, BodySectionContent> = {};
-
-    for (const section of sections) {
-      const before = initialSections.find((candidate) => candidate.index === section.index);
-      if (before === undefined) continue;
-
-      if (JSON.stringify(before.content) !== JSON.stringify(section.content)) {
-        patch[String(section.index)] = section.content;
-      }
-    }
-
-    return patch;
-  }, [sections, initialSections]);
-
-  const frontmatterBroken = detail !== null && detail.frontmatterError !== null;
-
-  const frontmatterDirty =
-    diff !== null && diff.errors.length === 0 && Object.keys(diff.patch).length > 0;
-  const repairDirty =
-    frontmatterBroken && repairText !== null && detail !== null && repairText !== detail.text;
-  const dirty =
-    frontmatterDirty || Object.keys(bodyPatch).length > 0 || repairDirty;
+  const dirty = hasPendingChanges(plan);
 
   async function save(): Promise<void> {
     if (selected === null) return;
 
-    // A broken frontmatter block cannot be patched field by field, so this path
-    // writes the whole document after the server validates it. `form` is null
-    // whenever the frontmatter is broken, so the repair branch must be evaluated
-    // before the form guard below.
-    if (frontmatterBroken) {
-      if (!repairDirty || repairText === null) {
-        setNotice({ kind: 'ok', title: 'Nothing to save', detail: null });
-        return;
-      }
+    if (plan.kind === 'idle' || plan.kind === 'unchanged') return;
 
-      setBusy(true);
-      try {
-        await replaceRecipe(selected, repairText, etag);
-        const fresh = await fetchRecipe(selected);
-        applyDetail(fresh.data, fresh.etag);
-        await refreshList();
-
-        setNotice({
-          kind: 'ok',
-          title: `Repaired ${selected}`,
-          detail: 'The frontmatter validates now, so structured editing is available.',
-        });
-      } catch (error) {
-        if (error instanceof ApiError && error.isStale) {
-          try {
-            const fresh = await fetchRecipe(selected);
-            setEtag(fresh.etag);
-          } catch {
-            // The recipe may have been deleted; the notice below still applies.
-          }
-          setNotice({
-            kind: 'warning',
-            title: 'This recipe changed on disk',
-            detail: 'Your text is still here. Save again to overwrite the newer version, or revert.',
-          });
-        } else {
-          setNotice({ kind: 'error', title: 'Still not valid', detail: messageOf(error) });
-        }
-      } finally {
-        setBusy(false);
-      }
+    if (plan.kind === 'blocked') {
+      setNotice({ kind: 'error', title: 'Cannot save yet', detail: plan.errors.join(' ') });
       return;
     }
 
-    if (form === null || initial === null) return;
-
-    const result = buildPatch(initial, form);
-
-    if (result.errors.length > 0) {
-      setNotice({ kind: 'error', title: 'Cannot save yet', detail: result.errors.join(' ') });
-      return;
-    }
-
-    const fields = Object.keys(result.patch).length;
-    const changedSections = Object.keys(bodyPatch).length;
-
-    if (fields === 0 && changedSections === 0) {
-      setNotice({ kind: 'ok', title: 'Nothing to save', detail: null });
-      return;
-    }
     setBusy(true);
-    const written: string[] = [];
 
     try {
-      // The entity tag rotates after each write, so the second write must use
-      // the tag returned by the first.
+      // The entity tag rotates after each write, so a second write must use the
+      // tag returned by the first.
       let currentEtag = etag;
 
-      if (fields > 0) {
-        const response = await patchFrontmatter(selected, result.patch, currentEtag);
-        currentEtag = response.etag;
-        written.push(`${fields} field${fields === 1 ? '' : 's'}`);
-      }
+      if (plan.kind === 'repair') {
+        await replaceRecipe(selected, plan.text, currentEtag);
+      } else {
+        if (Object.keys(plan.fields).length > 0) {
+          const response = await patchFrontmatter(selected, plan.fields, currentEtag);
+          currentEtag = response.etag;
+        }
 
-      if (changedSections > 0) {
-        const response = await patchBody(selected, bodyPatch, currentEtag);
-        currentEtag = response.etag;
-        written.push(`${changedSections} section${changedSections === 1 ? '' : 's'}`);
+        if (Object.keys(plan.sections).length > 0) {
+          await patchBody(selected, plan.sections, currentEtag);
+        }
       }
 
       const fresh = await fetchRecipe(selected);
       applyDetail(fresh.data, fresh.etag);
       await refreshList();
 
-      setNotice({
-        kind: 'ok',
-        title: `Saved ${selected}`,
-        detail: `Updated ${written.join(' and ')}. Only what changed was rewritten.`,
-      });
+      setNotice(
+        plan.kind === 'repair'
+          ? {
+              kind: 'ok',
+              title: `Repaired ${selected}`,
+              detail: 'The frontmatter validates now, so structured editing is available.',
+            }
+          : {
+              kind: 'ok',
+              title: `Saved ${selected}`,
+              detail: `Updated ${describePlan(plan)}. Only what changed was rewritten.`,
+            },
+      );
     } catch (error) {
       if (error instanceof ApiError && error.isStale) {
-        // Refresh the entity tag so a second save can proceed, but keep both the
-        // form and the sections. Because every write is a patch, saving again
-        // merges this user's changes on top of the other change.
+        // Refresh the entity tag so a second save can proceed, but keep the
+        // edits. Because every write is a patch, saving again merges this user's
+        // changes on top of the other change.
         try {
           const fresh = await fetchRecipe(selected);
           setEtag(fresh.etag);
@@ -246,15 +182,18 @@ export default function App() {
           // The recipe may have been deleted; the notice below still applies.
         }
 
-        const prefix = written.length > 0 ? `${written.join(' and ')} were saved before the conflict. ` : '';
-
         setNotice({
           kind: 'warning',
           title: 'This recipe changed on disk',
-          detail: `${prefix}Your edits are still here. Save again to apply only what you changed on top of the newer version, or revert to discard your edits.`,
+          detail:
+            'Your edits are still here. Save again to apply only what you changed on top of the newer version, or revert to discard your edits.',
         });
       } else {
-        setNotice({ kind: 'error', title: 'Save failed', detail: messageOf(error) });
+        setNotice({
+          kind: 'error',
+          title: plan.kind === 'repair' ? 'Still not valid' : 'Save failed',
+          detail: messageOf(error),
+        });
       }
     } finally {
       setBusy(false);
@@ -293,6 +232,7 @@ export default function App() {
       setInitial(null);
       setSections(null);
       setInitialSections(null);
+      setRepairText(null);
       setEtag(null);
       await refreshList();
 
@@ -336,6 +276,8 @@ export default function App() {
       setBusy(false);
     }
   }
+
+  const frontmatterBroken = detail !== null && detail.frontmatterError !== null;
 
   return (
     <div className="app">
@@ -399,7 +341,7 @@ export default function App() {
                   <button
                     type="button"
                     className="button button--quiet"
-                    disabled={busy || form === null}
+                    disabled={busy}
                     onClick={() => void openRecipe(selected)}
                   >
                     Revert
