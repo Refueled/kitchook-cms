@@ -247,6 +247,7 @@ button {
 
 .button--primary {
   background: var(--coral);
+  color: var(--accent-ink);
 }
 
 .button--quiet {
@@ -317,12 +318,12 @@ button {
 
 .badge--active {
   background: var(--mint);
-  color: var(--ink);
+  color: var(--accent-ink);
 }
 
 .badge--draft {
   background: var(--yellow);
-  color: var(--ink);
+  color: var(--accent-ink);
 }
 
 .badge--archived {
@@ -333,7 +334,7 @@ button {
 
 .badge--problem {
   background: var(--coral);
-  color: var(--ink);
+  color: var(--accent-ink);
 }
 
 /* ----------------------------------------------------------- list items -- */
@@ -388,13 +389,14 @@ button {
 .tag {
   padding: 0.05rem 0.35rem;
   background: var(--yellow);
+  color: var(--accent-ink);
   font-family: var(--font-nav);
   font-size: 0.66rem;
   font-weight: 750;
 }
 
 .recipe-item__broken {
-  color: var(--ink);
+  color: var(--accent-ink);
   background: var(--coral);
   padding: 0.1rem 0.3rem;
   font-size: 0.7rem;
@@ -477,14 +479,17 @@ button {
 
 .notice--ok {
   background: var(--mint);
+  color: var(--accent-ink);
 }
 
 .notice--error {
   background: var(--coral);
+  color: var(--accent-ink);
 }
 
 .notice--warning {
   background: var(--yellow);
+  color: var(--accent-ink);
 }
 
 .notice__body {
@@ -515,6 +520,7 @@ button {
   gap: 0.3rem;
   padding: 0.1rem 0.3rem 0.1rem 0.45rem;
   background: var(--yellow);
+  color: var(--accent-ink);
   font-family: var(--font-nav);
   font-size: 0.78rem;
   font-weight: 750;
@@ -605,6 +611,7 @@ button {
   align-items: center;
   justify-content: center;
   background: var(--coral);
+  color: var(--accent-ink);
   font-weight: 750;
 }
 
@@ -743,6 +750,7 @@ button {
 
 .icon-button:hover:not(:disabled) {
   background: var(--yellow);
+  color: var(--accent-ink);
 }
 
 .icon-button:disabled {
