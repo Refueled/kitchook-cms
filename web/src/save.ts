@@ -14,10 +14,14 @@ import type { BodySection, BodySectionContent } from './types.ts';
 export interface SaveState {
   /** Whether a recipe is open at all. */
   selected: boolean;
-  /** The recipe's frontmatter block failed to parse, so only raw repair applies. */
-  frontmatterBroken: boolean;
-  /** Working copy of the whole document, used only while repairing. */
-  repairText: string | null;
+  /**
+   * The whole document is being edited as text, either because the user chose
+   * that or because the frontmatter cannot be parsed and structure is
+   * unavailable. Either way the unit of change is the document, not fields.
+   */
+  rawMode: boolean;
+  /** Working copy of the whole document, used while editing as text. */
+  rawText: string | null;
   /** The document as last read from the server. */
   loadedText: string | null;
   form: RecipeFormState | null;
@@ -33,8 +37,8 @@ export type SavePlan =
   | { kind: 'unchanged' }
   /** There are changes, but they cannot be saved as they stand. */
   | { kind: 'blocked'; errors: string[] }
-  /** Replace the whole document. Used to repair an unparseable frontmatter block. */
-  | { kind: 'repair'; text: string }
+  /** Replace the whole document, from the raw editor. */
+  | { kind: 'document'; text: string }
   /** Patch the named frontmatter fields and the listed body sections. */
   | {
       kind: 'patch';
@@ -69,9 +73,9 @@ export function computeBodyPatch(
  * Two details are easy to get wrong and are covered by tests:
  *
  * - A recipe with broken frontmatter has no form state at all, because the form
- *   is built from parsed frontmatter. The repair branch must therefore be
- *   evaluated before anything depends on `form` being present, otherwise repair
- *   is silently unreachable.
+ *   is built from parsed frontmatter. The raw branch must therefore be evaluated
+ *   before anything depends on `form` being present, otherwise editing such a
+ *   recipe is silently unreachable.
  * - A change that would be rejected still counts as a change. The interface must
  *   keep the save action available so the reason can be shown, rather than
  *   disabling it and leaving the user with no explanation.
@@ -79,10 +83,10 @@ export function computeBodyPatch(
 export function planSave(state: SaveState): SavePlan {
   if (!state.selected) return { kind: 'idle' };
 
-  if (state.frontmatterBroken) {
-    if (state.repairText === null || state.loadedText === null) return { kind: 'idle' };
-    if (state.repairText === state.loadedText) return { kind: 'unchanged' };
-    return { kind: 'repair', text: state.repairText };
+  if (state.rawMode) {
+    if (state.rawText === null || state.loadedText === null) return { kind: 'idle' };
+    if (state.rawText === state.loadedText) return { kind: 'unchanged' };
+    return { kind: 'document', text: state.rawText };
   }
 
   if (state.form === null || state.initialForm === null) return { kind: 'idle' };
@@ -107,12 +111,12 @@ export function planSave(state: SaveState): SavePlan {
 
 /** Whether the save action should be available, including when it would be refused. */
 export function hasPendingChanges(plan: SavePlan): boolean {
-  return plan.kind === 'repair' || plan.kind === 'patch' || plan.kind === 'blocked';
+  return plan.kind === 'document' || plan.kind === 'patch' || plan.kind === 'blocked';
 }
 
 /** A short description of what a save would write, for the confirmation notice. */
 export function describePlan(plan: SavePlan): string {
-  if (plan.kind === 'repair') return 'the repaired document';
+  if (plan.kind === 'document') return 'the document';
 
   if (plan.kind !== 'patch') return 'nothing';
 

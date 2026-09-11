@@ -158,6 +158,7 @@ The server serves the built assets at the same origin as the API and falls back 
 - Deletes an unreferenced image, refusing when the recipe's `image` field names it because a missing referenced file fails the build.
 - Renames a recipe's slug, behind a confirmation that names the URL change. The destination must be free, so a rename never overwrites another recipe.
 - Repairs a recipe whose frontmatter does not parse: the block and the error are shown, and the document is editable in place. The whole file is shown so a missing or malformed delimiter can be fixed too.
+- Edits any recipe as raw Markdown, not only a broken one. Switching modes is deliberate: unsaved changes in the other mode are discarded after a confirmation, because neither editor can represent the other's work-in-progress. Raw mode exists for what structure cannot express, such as a comment in the frontmatter block.
 - Soft-deletes recipes to a trash, which can be inspected, restored, emptied entry by entry, or emptied entirely. A restore returns the recipe to its recorded slug, or to a different one when the original has since been taken.
 
 ### How the body is understood
@@ -175,7 +176,6 @@ A section is only offered as structure when every line matches that shape. A hea
 
 ### What it does not do yet
 
-- A valid recipe's body and frontmatter cannot be edited as raw Markdown. Raw editing is currently reserved for repair, so the structured controls are always the path taken.
 - Renaming has no companion for existing links. Recipe aliases feed search only, so nothing in the content preserves a link to a previous URL.
 - There is no undo history. The trash covers deleted recipes, and Git covers everything else.
 
@@ -188,6 +188,19 @@ Body saves work the same way at section granularity: only sections whose content
 Two YAML defaults would otherwise churn every file: folding long values at 80 columns, and appending a trailing newline. Both are disabled, which makes re-rendering unmodified source byte-identical. A save that changes one field changes exactly one line, and a save that changes nothing does not rewrite the file at all.
 
 When a file changes underneath you, the save is refused rather than silently clobbering. Because every write is a patch, saving again merges your changes on top of the newer version instead of discarding either side.
+
+### Editing modes
+
+A recipe opens in the structured editor. The **Raw** toggle switches to the whole
+document as Markdown, which is also what a recipe with unparseable frontmatter
+falls back to automatically. Raw mode is for what structure cannot express: a
+comment inside the frontmatter block, deliberate key ordering, or prose in a
+section the parser exposed as raw Markdown.
+
+Only one mode is active at a time, and neither can represent the other's
+work-in-progress, so switching discards pending edits after a confirmation and
+reloads from the server. Both modes write through the same validated endpoint, so
+a raw edit can never commit a document the generator would reject.
 
 ## Troubleshooting
 

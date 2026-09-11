@@ -53,8 +53,8 @@ const SECTIONS: BodySection[] = [
 function state(overrides: Partial<SaveState> = {}): SaveState {
   return {
     selected: true,
-    frontmatterBroken: false,
-    repairText: null,
+    rawMode: false,
+    rawText: null,
     loadedText: null,
     form: FORM,
     initialForm: FORM,
@@ -111,56 +111,57 @@ test('field and section changes are planned together', () => {
   assert.deepEqual(Object.keys(plan.sections), ['1']);
 });
 
-test('a broken recipe with the document untouched plans no change', () => {
-  const plan = planSave(
-    state({ frontmatterBroken: true, form: null, initialForm: null, repairText: 'x', loadedText: 'x' }),
-  );
+test('raw mode with the document untouched plans no change', () => {
+  const plan = planSave(state({ rawMode: true, rawText: 'x', loadedText: 'x' }));
 
   assert.deepEqual(plan, { kind: 'unchanged' });
 });
 
-test('a broken recipe with an edited document plans a repair', () => {
-  const plan = planSave(
-    state({
-      frontmatterBroken: true,
-      form: null,
-      initialForm: null,
-      sections: null,
-      initialSections: null,
-      repairText: 'fixed',
-      loadedText: 'broken',
-    }),
-  );
+test('raw mode with an edited document plans a whole-document write', () => {
+  const plan = planSave(state({ rawMode: true, rawText: 'fixed', loadedText: 'broken' }));
 
-  assert.deepEqual(plan, { kind: 'repair', text: 'fixed' });
+  assert.deepEqual(plan, { kind: 'document', text: 'fixed' });
   assert.equal(hasPendingChanges(plan), true);
-  assert.equal(describePlan(plan), 'the repaired document');
+  assert.equal(describePlan(plan), 'the document');
 });
 
-test('repair is reachable when there is no form state', () => {
-  // Regression: the form is built from parsed frontmatter, so a broken recipe has
-  // no form. An earlier version guarded on the form first and made repair
-  // unreachable, which silently disabled saving for exactly the recipes that
-  // needed it.
+test('raw mode is reachable when there is no form state', () => {
+  // Regression: the form is built from parsed frontmatter, so a recipe with an
+  // unparseable block has no form. An earlier version guarded on the form first
+  // and made raw editing unreachable, silently disabling saving for exactly the
+  // recipes that needed it.
   const plan = planSave(
     state({
-      frontmatterBroken: true,
+      rawMode: true,
       form: null,
       initialForm: null,
       sections: null,
       initialSections: null,
-      repairText: 'fixed',
+      rawText: 'fixed',
       loadedText: 'broken',
     }),
   );
 
-  assert.notEqual(plan.kind, 'idle');
-  assert.equal(plan.kind, 'repair');
+  assert.equal(plan.kind, 'document');
 });
 
-test('a broken recipe with nothing loaded plans nothing', () => {
+test('raw mode works on a valid recipe that also has a form', () => {
+  // Raw editing is a mode, not a repair-only fallback, so a parsed recipe can be
+  // edited as text too. The form being present must not divert the plan.
+  const plan = planSave(state({ rawMode: true, rawText: 'edited', loadedText: 'original' }));
+
+  assert.deepEqual(plan, { kind: 'document', text: 'edited' });
+});
+
+test('raw mode with nothing loaded plans nothing', () => {
   const plan = planSave(
-    state({ frontmatterBroken: true, form: null, initialForm: null, repairText: null, loadedText: null }),
+    state({
+      rawMode: true,
+      form: null,
+      initialForm: null,
+      rawText: null,
+      loadedText: null,
+    }),
   );
 
   assert.deepEqual(plan, { kind: 'idle' });

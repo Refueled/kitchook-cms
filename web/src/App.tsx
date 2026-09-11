@@ -49,6 +49,7 @@ export default function App() {
   const [sections, setSections] = useState<BodySection[] | null>(null);
   const [initialSections, setInitialSections] = useState<BodySection[] | null>(null);
   const [repairText, setRepairText] = useState<string | null>(null);
+  const [rawMode, setRawMode] = useState(false);
   const [trash, setTrash] = useState<TrashEntry[]>([]);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -109,6 +110,12 @@ export default function App() {
     };
   }, [openRecipe]);
 
+  const frontmatterBroken = detail !== null && detail.frontmatterError !== null;
+
+  // An unparseable block leaves no structure to edit, so raw is forced; a valid
+  // recipe can be edited either way.
+  const effectiveRawMode = rawMode || frontmatterBroken;
+
   /**
    * What a save would do. The decision lives in a tested pure function; this
    * component only carries it out and reports the result.
@@ -117,15 +124,15 @@ export default function App() {
     () =>
       planSave({
         selected: selected !== null,
-        frontmatterBroken: detail !== null && detail.frontmatterError !== null,
-        repairText,
+        rawMode: effectiveRawMode,
+        rawText: repairText,
         loadedText: detail?.text ?? null,
         form,
         initialForm: initial,
         sections,
         initialSections,
       }),
-    [selected, detail, repairText, form, initial, sections, initialSections],
+    [selected, effectiveRawMode, repairText, detail, form, initial, sections, initialSections],
   );
 
   const dirty = hasPendingChanges(plan);
@@ -147,7 +154,7 @@ export default function App() {
       // tag returned by the first.
       let currentEtag = etag;
 
-      if (plan.kind === 'repair') {
+      if (plan.kind === 'document') {
         await replaceRecipe(selected, plan.text, currentEtag);
       } else {
         if (Object.keys(plan.fields).length > 0) {
@@ -165,11 +172,13 @@ export default function App() {
       await refreshList();
 
       setNotice(
-        plan.kind === 'repair'
+        plan.kind === 'document'
           ? {
               kind: 'ok',
-              title: `Repaired ${selected}`,
-              detail: 'The frontmatter validates now, so structured editing is available.',
+              title: `Saved ${selected}`,
+              detail: frontmatterBroken
+                ? 'The frontmatter validates now, so structured editing is available.'
+                : 'The document was written as text.',
             }
           : {
               kind: 'ok',
@@ -199,7 +208,7 @@ export default function App() {
       } else {
         setNotice({
           kind: 'error',
-          title: plan.kind === 'repair' ? 'Still not valid' : 'Save failed',
+          title: plan.kind === 'document' ? 'Not saved' : 'Save failed',
           detail: messageOf(error),
         });
       }
@@ -408,7 +417,32 @@ export default function App() {
     }
   }
 
-  const frontmatterBroken = detail !== null && detail.frontmatterError !== null;
+  /**
+   * Switch editing modes, discarding whatever the other mode cannot represent.
+   * Reloading from the server afterwards guarantees both modes show the same
+   * document rather than a stale one.
+   */
+  function switchMode(nextRaw: boolean): void {
+    if (nextRaw === effectiveRawMode || selected === null) return;
+
+    if (nextRaw && dirty) {
+      const confirmed = window.confirm(
+        'Your unsaved structured changes are not part of the raw document.\n\n' +
+          'Discard them and edit the Markdown directly?',
+      );
+      if (!confirmed) return;
+    }
+
+    if (!nextRaw && repairText !== null && repairText !== detail?.text) {
+      const confirmed = window.confirm(
+        'Discard your unsaved text edits and return to the structured editor?',
+      );
+      if (!confirmed) return;
+    }
+
+    setRawMode(nextRaw);
+    void openRecipe(selected);
+  }
 
   return (
     <div className="app">
@@ -473,6 +507,34 @@ export default function App() {
 
                 <div className="editor-actions">
                   {dirty && <span className="badge badge--draft">Unsaved</span>}
+
+                  <div className="mode-toggle" role="group" aria-label="Editing mode">
+                    <button
+                      type="button"
+                      className="mode-toggle__option"
+                      aria-pressed={!effectiveRawMode}
+                      disabled={busy || frontmatterBroken}
+                      title={
+                        frontmatterBroken
+                          ? 'The frontmatter does not parse, so there is nothing to structure yet'
+                          : 'Edit with fields and section controls'
+                      }
+                      onClick={() => switchMode(false)}
+                    >
+                      Structured
+                    </button>
+                    <button
+                      type="button"
+                      className="mode-toggle__option"
+                      aria-pressed={effectiveRawMode}
+                      disabled={busy}
+                      title="Edit the whole document as Markdown"
+                      onClick={() => switchMode(true)}
+                    >
+                      Raw
+                    </button>
+                  </div>
+
                   <button
                     type="button"
                     className="button button--quiet"
@@ -517,22 +579,27 @@ export default function App() {
                 </div>
               )}
 
-              {frontmatterBroken ? (
+              {effectiveRawMode ? (
                 <section className="section">
                   <h2 className="section__title">
-                    Frontmatter needs repair
-                    <span className="badge badge--problem">Invalid</span>
+                    {frontmatterBroken ? 'Frontmatter needs repair' : 'Raw document'}
+                    {frontmatterBroken && <span className="badge badge--problem">Invalid</span>}
                   </h2>
-                  <p className="section__note">{detail.frontmatterError}</p>
+
+                  {frontmatterBroken && <p className="section__note">{detail.frontmatterError}</p>}
+
                   <p className="section__note">
-                    Fix the block and save. The whole file is shown, so a malformed or missing
-                    delimiter can be repaired too. Nothing is written unless the result validates
-                    against the same contract the generator enforces.
+                    {frontmatterBroken
+                      ? 'Fix the block and save. The whole file is shown, so a malformed or missing delimiter can be repaired too.'
+                      : 'The whole file as Markdown. Structured controls are bypassed, and the file is rewritten from what is here.'}{' '}
+                    Nothing is written unless the result parses and satisfies the same contract the
+                    generator enforces.
                   </p>
+
                   <div className="field">
-                    <label htmlFor="repair-document">Recipe document</label>
+                    <label htmlFor="raw-document">Recipe document</label>
                     <textarea
-                      id="repair-document"
+                      id="raw-document"
                       className="repair-editor"
                       rows={22}
                       spellCheck={false}
@@ -543,34 +610,36 @@ export default function App() {
                   </div>
                 </section>
               ) : (
-                form !== null && (
-                  <FrontmatterEditor
-                    slug={detail.slug}
-                    form={form}
-                    images={detail.images}
-                    disabled={busy}
-                    canRename={!dirty}
-                    imageUrlFor={(name) => imageUrl(detail.slug, name)}
-                    onChange={setForm}
-                    onUpload={(file) => void upload(file)}
-                    onRename={(to) => void rename(to)}
-                    onDeleteImage={(name) => void removeImage(name)}
-                  />
-                )
-              )}
+                <>
+                  {form !== null && (
+                    <FrontmatterEditor
+                      slug={detail.slug}
+                      form={form}
+                      images={detail.images}
+                      disabled={busy}
+                      canRename={!dirty}
+                      imageUrlFor={(name) => imageUrl(detail.slug, name)}
+                      onChange={setForm}
+                      onUpload={(file) => void upload(file)}
+                      onRename={(to) => void rename(to)}
+                      onDeleteImage={(name) => void removeImage(name)}
+                    />
+                  )}
 
-              {sections !== null && sections.length > 0 && (
-                <BodyEditor
-                  sections={sections}
-                  disabled={busy}
-                  onChange={(index, content) =>
-                    setSections(
-                      sections.map((section) =>
-                        section.index === index ? { ...section, content } : section,
-                      ),
-                    )
-                  }
-                />
+                  {sections !== null && sections.length > 0 && (
+                    <BodyEditor
+                      sections={sections}
+                      disabled={busy}
+                      onChange={(index, content) =>
+                        setSections(
+                          sections.map((section) =>
+                            section.index === index ? { ...section, content } : section,
+                          ),
+                        )
+                      }
+                    />
+                  )}
+                </>
               )}
             </>
           )}

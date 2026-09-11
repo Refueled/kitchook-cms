@@ -267,6 +267,39 @@ button {
   box-shadow: 3px 3px 0 var(--shadow);
 }
 
+/* ----------------------------------------------------------- mode toggle -- */
+
+.mode-toggle {
+  display: inline-flex;
+  border: 2px solid var(--ink);
+}
+
+.mode-toggle__option {
+  border: 0;
+  border-radius: 0;
+  background: var(--paper);
+  color: var(--ink);
+  padding: 0.35rem 0.7rem;
+  font-family: var(--font-nav);
+  font-size: 0.76rem;
+  font-weight: 750;
+  letter-spacing: 0.03em;
+}
+
+.mode-toggle__option + .mode-toggle__option {
+  border-left: 2px solid var(--ink);
+}
+
+.mode-toggle__option[aria-pressed='true'] {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.mode-toggle__option:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
 /* ---------------------------------------------------------------- badges -- */
 
 .badge {
