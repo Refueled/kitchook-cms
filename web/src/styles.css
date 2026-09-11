@@ -5,6 +5,13 @@
 :root {
   --list-width: 21rem;
   --gutter: 1rem;
+  /* Every control in a row is the same height. Chosen above the tallest natural
+   * height so the row clamps to one value rather than nearly matching, which
+   * matters because the toggle's smaller type would otherwise leave it short. */
+  --control-height: 2.75rem;
+  /* Square size for icon-only controls, and the height the badge beside one
+   * matches so a row reads as equally weighted. */
+  --icon-size: 1.9rem;
 }
 
 * {
@@ -152,6 +159,15 @@ textarea {
   font: inherit;
 }
 
+/* Fields share the control height; a textarea is multi-line and does not. */
+input[type='text'],
+input[type='number'],
+input[type='date'],
+input[type='url'],
+select {
+  min-height: var(--control-height);
+}
+
 textarea {
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
   font-size: 0.82rem;
@@ -171,7 +187,8 @@ select:disabled {
   min-width: 0;
 }
 
-.field > label {
+.field > label,
+.field__label {
   font-family: var(--font-display);
   font-size: 0.72rem;
   font-weight: 700;
@@ -183,6 +200,25 @@ select:disabled {
 .field__hint {
   font-size: 0.75rem;
   color: var(--muted);
+}
+
+/* A field whose content has a problem. The control and the message both say so,
+ * because the summary at the top of the page can be out of view. */
+.field--invalid input,
+.field--invalid select,
+.field--invalid textarea,
+.field--invalid .token-list,
+.field--invalid .field-group input {
+  border-color: var(--coral);
+}
+
+.field__error {
+  align-self: flex-start;
+  padding: 0.1rem 0.35rem;
+  background: var(--coral);
+  color: var(--accent-ink);
+  font-size: 0.75rem;
+  font-weight: 700;
 }
 
 .grid {
@@ -202,17 +238,36 @@ select:disabled {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
-.checkbox {
-  display: flex;
+/* A labelled checkbox row, after the product's favorites filter: a native
+ * checkbox tinted with the focus colour, inside a bordered box that fills with
+ * coral while it is on. */
+.toggle-option {
+  display: inline-flex;
   align-items: center;
-  gap: 0.5rem;
-  font-size: 0.9rem;
+  gap: 0.55rem;
+  padding: 0.5rem 0.65rem;
+  border: 2px solid var(--border);
+  background: var(--paper);
+  font-weight: 800;
+  cursor: pointer;
 }
 
-.checkbox input {
-  width: 1.15rem;
-  height: 1.15rem;
-  accent-color: var(--coral);
+.toggle-option input {
+  width: 1.25rem;
+  height: 1.25rem;
+  flex: 0 0 auto;
+  accent-color: var(--focus);
+}
+
+.toggle-option:hover {
+  background: var(--yellow);
+  color: var(--accent-ink);
+}
+
+.toggle-option--on,
+.toggle-option--on:hover {
+  background: var(--coral);
+  color: var(--accent-ink);
 }
 
 /* --------------------------------------------------------------- buttons -- */
@@ -222,10 +277,14 @@ button {
   cursor: pointer;
 }
 
+/* One button. Differentiation is background colour, with coral for the primary
+ * action; nothing else changes the shape, because a second silhouette reads as a
+ * different kind of control rather than a differently weighted one. */
 .button {
   display: inline-flex;
   align-items: center;
   gap: 0.45rem;
+  min-height: var(--control-height);
   padding: 0.5rem 0.85rem;
   border: 2px solid var(--ink);
   border-radius: 0;
@@ -250,15 +309,12 @@ button {
   color: var(--accent-ink);
 }
 
-.button--quiet {
-  border-width: 2px;
-  background: transparent;
-  box-shadow: none;
-  font-weight: 600;
-}
-
-.button--danger {
-  background: var(--paper);
+/* For dense rows, where a full-size button would dominate the row it sits in.
+ * Same border and shadow, smaller box. */
+.button--compact {
+  padding: 0.25rem 0.55rem;
+  font-size: 0.78rem;
+  font-weight: 650;
 }
 
 .button:disabled {
@@ -268,10 +324,51 @@ button {
   box-shadow: 3px 3px 0 var(--shadow);
 }
 
+/* A field with its action attached, after the search bar: the button drops its
+ * left border and its shadow so the two read as one control, and the focus ring
+ * surrounds the pair rather than stopping at the input edge. */
+.field-group {
+  display: flex;
+  width: 100%;
+  outline: 4px solid transparent;
+  outline-offset: 4px;
+  transition: outline-color var(--motion-focus, 140ms) ease-out;
+}
+
+.field-group__action {
+  flex: 0 0 auto;
+  min-height: var(--control-height);
+  padding: 0.5rem 0.9rem;
+  border: 2px solid var(--ink);
+  border-left: 0;
+  border-radius: 0;
+  background: var(--coral);
+  color: var(--accent-ink);
+  font-weight: 900;
+  white-space: nowrap;
+}
+
+.field-group__action:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+@supports selector(.field-group:has(input:focus-visible)) {
+  .field-group:has(input:focus-visible) {
+    outline-color: var(--focus);
+  }
+
+  .field-group input:focus-visible {
+    outline: 0;
+    transition: none;
+  }
+}
+
 /* ----------------------------------------------------------- mode toggle -- */
 
 .mode-toggle {
   display: inline-flex;
+  min-height: var(--control-height);
   border: 2px solid var(--ink);
 }
 
@@ -280,7 +377,9 @@ button {
   border-radius: 0;
   background: var(--paper);
   color: var(--ink);
-  padding: 0.35rem 0.7rem;
+  /* Matches the button box exactly, so the toggle and the buttons beside it line
+   * up rather than sitting at different heights. */
+  padding: 0.5rem 0.8rem;
   font-family: var(--font-nav);
   font-size: 0.76rem;
   font-weight: 750;
@@ -471,10 +570,21 @@ button {
   align-items: flex-start;
   justify-content: space-between;
   gap: 0.75rem;
-  margin: 0 1.5rem 1rem;
   padding: 0.7rem 0.9rem;
   border: 2px solid var(--ink);
   font-size: 0.86rem;
+}
+
+/* Under the editor header, which supplies its own bottom rule, so it needs its
+ * own separation rather than sitting against it. */
+.notice--page {
+  margin: 1rem 1.5rem;
+}
+
+/* Inside the section it belongs to, where the section's padding and heading
+ * already supply the surrounding space. */
+.notice--inline {
+  margin: 0 0 0.9rem;
 }
 
 .notice--ok {
@@ -502,16 +612,40 @@ button {
   font-weight: 750;
 }
 
+/* A glyph, not a boxed control. A bordered, filled square on a coloured banner
+ * reads as an empty checkbox rather than a way to dismiss it. */
+.notice__dismiss {
+  flex: none;
+  padding: 0.15rem 0.4rem;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 1.1rem;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.notice__dismiss:hover {
+  background: color-mix(in srgb, var(--accent-ink) 14%, transparent);
+}
+
 /* ----------------------------------------------------------- token input -- */
 
 .token-list {
   display: flex;
   flex-wrap: wrap;
+  /* Chips keep their own height instead of stretching to whatever else shares
+   * the row. */
+  align-items: flex-start;
   gap: 0.35rem;
   padding: 0.4rem;
   border: 2px solid var(--border);
   background: var(--paper);
-  min-height: 2.6rem;
+  outline: 4px solid transparent;
+  outline-offset: 4px;
+  transition: outline-color var(--motion-focus, 140ms) ease-out;
 }
 
 .token-list__item {
@@ -536,16 +670,32 @@ button {
 }
 
 .token-list__input {
-  flex: 1;
-  min-width: 8rem;
+  /* Always on its own line. Sharing a line with a single short chip made the
+   * chip stretch to the field's height, which looked like a filled box with no
+   * field in it at all. */
+  flex: 1 1 100%;
+  min-width: 0;
+  /* Not a standalone field, so it does not take the shared control height. */
+  min-height: 0;
   border: 0;
   background: transparent;
-  padding: 0.15rem;
+  padding: 0.15rem 0.2rem;
   font: inherit;
 }
 
-.token-list__input:focus-visible {
-  outline: none;
+/* One ring around the whole group, as the product's search row does. The input
+ * had its outline removed to avoid a ring inside the bordered box, which left it
+ * with no focus indicator at all: the border does not change on focus. When
+ * :has() is unavailable the input keeps its own ring instead. */
+@supports selector(.token-list:has(input:focus-visible)) {
+  .token-list:has(input:focus-visible) {
+    outline-color: var(--focus);
+  }
+
+  .token-list__input:focus-visible {
+    outline: 0;
+    transition: none;
+  }
 }
 
 /* ---------------------------------------------------------------- misc -- */
@@ -595,6 +745,27 @@ button {
   gap: 0.6rem;
   padding: 0.35rem;
   border: 2px solid color-mix(in srgb, var(--border) 30%, transparent);
+}
+
+/* A little more room between the trailing control and the row's edge. */
+.image-row > .icon-button:last-child {
+  margin-inline-end: 0.4rem;
+}
+
+/* Parity with the icon button it sits beside, so the status and the control
+ * read as one line of equally weighted things. */
+.image-row .badge {
+  min-height: var(--icon-size);
+}
+
+/* The row's own action, quiet like the controls beside it, so the row reads as a
+ * line rather than a row of buttons. */
+.image-row .button {
+  min-height: var(--icon-size);
+  padding: 0.15rem 0.55rem;
+  font-size: 0.76rem;
+  font-weight: 650;
+  box-shadow: none;
 }
 
 .image-thumb {
@@ -670,13 +841,6 @@ button {
   font-size: 0.7rem;
 }
 
-/* Smaller than a normal button so a trash row stays compact. */
-.trash__action {
-  padding: 0.15rem 0.45rem;
-  font-size: 0.72rem;
-  font-weight: 650;
-}
-
 .repair-editor {
   width: 100%;
   min-height: 22rem;
@@ -733,10 +897,12 @@ button {
   color: var(--muted);
 }
 
+/* A quiet control: no shadow, because the fields it sits beside have none and a
+ * shadow makes a dense row read heavier than its content. */
 .icon-button {
   flex: none;
-  width: 1.9rem;
-  height: 1.9rem;
+  width: var(--icon-size);
+  height: var(--icon-size);
   display: inline-flex;
   align-items: center;
   justify-content: center;

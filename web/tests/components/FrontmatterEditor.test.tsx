@@ -33,6 +33,7 @@ function renderEditor(overrides: Partial<Props> = {}, form = toFormState(VIEW)) 
     onUpload: vi.fn(),
     onRename: vi.fn(),
     onDeleteImage: vi.fn(),
+    onDismissNotice: vi.fn(),
   };
 
   const view = render(
@@ -42,6 +43,8 @@ function renderEditor(overrides: Partial<Props> = {}, form = toFormState(VIEW)) 
       images={['hero.jpg', 'extra.png']}
       disabled={false}
       canRename
+      errors={[]}
+      notices={{}}
       imageUrlFor={(name) => `/api/recipes/chicken-tikka-masala/images/${name}`}
       {...handlers}
       {...overrides}
@@ -111,8 +114,8 @@ describe('FrontmatterEditor', () => {
   test('a referenced image that is missing is called out', () => {
     renderEditor({}, toFormState({ ...VIEW, image: 'gone.jpg' }));
 
-    expect(screen.getByText(/referenced but not present/i)).toBeDefined();
-    expect(screen.getByText('Referenced, missing')).toBeDefined();
+    expect(screen.getByText(/missing from the recipe folder/i)).toBeDefined();
+    expect(screen.getByText('Missing')).toBeDefined();
   });
 
   test('renaming is unavailable while there are unsaved changes', () => {
@@ -128,14 +131,14 @@ describe('FrontmatterEditor', () => {
     const rename = screen.getByRole('button', { name: 'Rename' });
     expect(rename.hasAttribute('disabled')).toBe(true);
 
-    fireEvent.change(screen.getByLabelText('Slug'), { target: { value: 'tikka-masala' } });
+    fireEvent.change(screen.getByLabelText('Address'), { target: { value: 'tikka-masala' } });
     expect(rename.hasAttribute('disabled')).toBe(false);
   });
 
   test('renaming reports the trimmed slug', () => {
     const { onRename } = renderEditor();
 
-    fireEvent.change(screen.getByLabelText('Slug'), { target: { value: '  tikka-masala  ' } });
+    fireEvent.change(screen.getByLabelText('Address'), { target: { value: '  tikka-masala  ' } });
     fireEvent.click(screen.getByRole('button', { name: 'Rename' }));
 
     expect(onRename).toHaveBeenCalledWith('tikka-masala');
@@ -144,11 +147,12 @@ describe('FrontmatterEditor', () => {
   test('the slug field warns which URL changes', () => {
     renderEditor();
 
-    const hint = screen.getByText(/renaming moves/i).textContent ?? '';
-    expect(hint).toContain('/recipes/chicken-tikka-masala/');
+    expect(screen.getByText(/address of this recipe on your site/i).textContent ?? '').toContain(
+      '/recipes/chicken-tikka-masala/',
+    );
 
-    fireEvent.change(screen.getByLabelText('Slug'), { target: { value: 'tikka-masala' } });
-    expect(screen.getByText(/renaming moves/i).textContent ?? '').toContain(
+    fireEvent.change(screen.getByLabelText('Address'), { target: { value: 'tikka-masala' } });
+    expect(screen.getByText(/address of this recipe on your site/i).textContent ?? '').toContain(
       '/recipes/tikka-masala/',
     );
   });
@@ -181,7 +185,39 @@ describe('FrontmatterEditor', () => {
     renderEditor({ disabled: true });
 
     expect((screen.getByLabelText('Title') as HTMLInputElement).disabled).toBe(true);
-    expect(screen.getByLabelText('Slug')).toHaveProperty('disabled', true);
+    expect(screen.getByLabelText('Address')).toHaveProperty('disabled', true);
     expect(screen.getByRole('button', { name: 'Rename' }).hasAttribute('disabled')).toBe(true);
+  });
+
+  test('a field with a problem is marked where it is, not only in the summary', () => {
+    renderEditor({ errors: [{ field: 'title', message: 'A title is required.' }] });
+
+    const input = screen.getByLabelText('Title') as HTMLInputElement;
+
+    // Both cues, because the page-level summary can be scrolled out of view.
+    expect(screen.getByText('A title is required.')).toBeDefined();
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+    expect(input.closest('.field')?.className).toContain('field--invalid');
+  });
+
+  test('a numeric field can be marked too', () => {
+    renderEditor({ errors: [{ field: 'prepMinutes', message: 'Prep minutes must be a whole number.' }] });
+
+    const input = screen.getByLabelText('Prep minutes') as HTMLInputElement;
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+    expect(input.closest('.field')?.className).toContain('field--invalid');
+
+    // The message sits under its own field, not under a neighbour.
+    const marked = [...document.querySelectorAll('.field--invalid')];
+    expect(marked).toHaveLength(1);
+    expect(marked[0]?.textContent).toContain('Prep minutes must be a whole number.');
+  });
+
+  test('nothing is marked when there is nothing wrong', () => {
+    renderEditor({ errors: [] });
+
+    expect(screen.queryByText(/must be a whole number/i)).toBeNull();
+    expect(document.querySelectorAll('.field--invalid')).toHaveLength(0);
+    expect(screen.getByLabelText('Title').getAttribute('aria-invalid')).toBe('false');
   });
 });

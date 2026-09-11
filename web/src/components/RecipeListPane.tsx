@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import type { RecipeProblem, RecipeStatus, RecipeSummary, TrashEntry } from '../types.ts';
+import { NoticeBanner, type Notice, type NoticeScope } from './NoticeBanner.tsx';
 import { TrashPanel } from './TrashPanel.tsx';
 
 interface Props {
@@ -8,11 +9,13 @@ interface Props {
   trash: TrashEntry[];
   selected: string | null;
   busy: boolean;
+  notices: Partial<Record<NoticeScope, Notice>>;
   onSelect: (slug: string) => void;
   onCreate: (slug: string) => void;
   onRestoreTrashEntry: (name: string) => void;
   onRemoveTrashEntry: (name: string) => void;
   onEmptyTrash: () => void;
+  onDismissNotice: (scope: NoticeScope) => void;
 }
 
 const STATUS_FILTERS: Array<{ value: 'all' | RecipeStatus; label: string }> = [
@@ -28,11 +31,13 @@ export function RecipeListPane({
   trash,
   selected,
   busy,
+  notices,
   onSelect,
   onCreate,
   onRestoreTrashEntry,
   onRemoveTrashEntry,
   onEmptyTrash,
+  onDismissNotice,
 }: Props) {
   const [filter, setFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | RecipeStatus>('all');
@@ -96,8 +101,8 @@ export function RecipeListPane({
         </div>
 
         <form className="field" onSubmit={handleCreate}>
-          <label htmlFor="new-recipe-slug">New recipe slug</label>
-          <div style={{ display: 'flex', gap: '0.4rem' }}>
+          <label htmlFor="new-recipe-slug">New recipe address</label>
+          <div className="field-group">
             <input
               id="new-recipe-slug"
               type="text"
@@ -105,12 +110,25 @@ export function RecipeListPane({
               placeholder="roasted-carrots"
               onChange={(event) => setNewSlug(event.target.value)}
             />
-            <button className="button" type="submit" disabled={busy || newSlug.trim() === ''}>
+            <button
+              className="field-group__action"
+              type="submit"
+              disabled={busy || newSlug.trim() === ''}
+            >
               Add
             </button>
           </div>
-          <span className="field__hint">Lowercase kebab-case. New recipes start as drafts.</span>
+          <span className="field__hint">
+            Lowercase, words separated by dashes. New recipes start as drafts.
+          </span>
         </form>
+
+        {notices.recipes !== undefined && (
+          <NoticeBanner
+            notice={notices.recipes}
+            onDismiss={() => onDismissNotice('recipes')}
+          />
+        )}
       </div>
 
       <div className="list-scroll">
@@ -168,7 +186,7 @@ export function RecipeListPane({
 
         {problems.length > 0 && (
           <div className="field" style={{ marginTop: '0.5rem' }}>
-            <label>Not managed</label>
+            <label>Skipped</label>
             <ul className="problems">
               {problems.map((problem) => (
                 <li key={problem.path}>
@@ -183,6 +201,8 @@ export function RecipeListPane({
       <TrashPanel
         entries={trash}
         busy={busy}
+        notice={notices.trash}
+        onDismissNotice={() => onDismissNotice('trash')}
         onRestore={onRestoreTrashEntry}
         onRemove={onRemoveTrashEntry}
         onEmpty={onEmptyTrash}

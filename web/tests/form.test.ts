@@ -90,7 +90,8 @@ test('minutes must be whole numbers', () => {
 
   const invalid = buildPatch(initial, { ...initial, prepMinutes: '20 minutes' });
   assert.equal(invalid.errors.length, 1);
-  assert.match(invalid.errors[0] ?? '', /Prep minutes/);
+  assert.equal(invalid.errors[0]?.field, 'prepMinutes');
+  assert.match(invalid.errors[0]?.message ?? '', /Prep minutes/);
   assert.deepEqual(invalid.patch, {});
   assert.equal(isDirty(invalid), false);
 
@@ -103,7 +104,8 @@ test('an empty title is refused and blocks the save', () => {
   const result = buildPatch(initial, { ...initial, title: '   ', prepMinutes: '25' });
 
   assert.equal(result.errors.length, 1);
-  assert.match(result.errors[0] ?? '', /title/i);
+  assert.equal(result.errors[0]?.field, 'title');
+  assert.match(result.errors[0]?.message ?? '', /title/i);
   assert.equal(isDirty(result), false);
 });
 

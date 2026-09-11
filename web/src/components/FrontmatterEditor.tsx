@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import type { RecipeDifficulty, RecipeStatus } from '../types.ts';
-import type { RecipeFormState } from '../form.ts';
+import type { FormError, RecipeFormState } from '../form.ts';
+import { NoticeBanner, type Notice, type NoticeScope } from './NoticeBanner.tsx';
 import { TokenListInput } from './TokenListInput.tsx';
 
 interface Props {
@@ -11,15 +12,25 @@ interface Props {
   disabled: boolean;
   /** False while there are unsaved edits, which would be lost by renaming. */
   canRename: boolean;
+  /** Problems with what is currently typed, keyed by field. */
+  errors: FormError[];
+  notices: Partial<Record<NoticeScope, Notice>>;
   imageUrlFor: (name: string) => string;
   onChange: (next: RecipeFormState) => void;
   onUpload: (file: File) => void;
   onRename: (to: string) => void;
   onDeleteImage: (name: string) => void;
+  onDismissNotice: (scope: NoticeScope) => void;
 }
 
 const STATUSES: RecipeStatus[] = ['active', 'draft', 'archived'];
 const DIFFICULTIES: RecipeDifficulty[] = ['easy', 'medium', 'hard'];
+
+/** The message under a field whose content has a problem. */
+function FieldMessage({ message }: { message: string | undefined }) {
+  if (message === undefined) return null;
+  return <span className="field__error">{message}</span>;
+}
 
 export function FrontmatterEditor({
   slug,
@@ -27,14 +38,24 @@ export function FrontmatterEditor({
   images,
   disabled,
   canRename,
+  errors,
+  notices,
   imageUrlFor,
   onChange,
   onUpload,
   onRename,
   onDeleteImage,
+  onDismissNotice,
 }: Props) {
   const fileInput = useRef<HTMLInputElement>(null);
   const [slugDraft, setSlugDraft] = useState(slug);
+
+  /** Message for a field, when what is typed into it has a problem. */
+  const errorFor = (field: keyof RecipeFormState): string | undefined =>
+    errors.find((problem) => problem.field === field)?.message;
+
+  const fieldClass = (field: keyof RecipeFormState): string =>
+    errorFor(field) === undefined ? 'field' : 'field field--invalid';
 
   // Keep the draft in step when the recipe changes, including after a rename.
   useEffect(() => setSlugDraft(slug), [slug]);
@@ -55,17 +76,24 @@ export function FrontmatterEditor({
   return (
     <>
       <section className="section">
-        <h2 className="section__title">Identity</h2>
+        <h2 className="section__title">Basics</h2>
+
+        {notices.identity !== undefined && (
+          <NoticeBanner notice={notices.identity} onDismiss={() => onDismissNotice('identity')} />
+        )}
+
         <div className="grid">
-          <div className="field">
+          <div className={fieldClass('title')}>
             <label htmlFor="fm-title">Title</label>
             <input
               id="fm-title"
               type="text"
               value={form.title}
               disabled={disabled}
+              aria-invalid={errorFor('title') !== undefined}
               onChange={(event) => set('title', event.target.value)}
             />
+            <FieldMessage message={errorFor('title')} />
             <span className="field__hint">Required.</span>
           </div>
 
@@ -82,8 +110,8 @@ export function FrontmatterEditor({
           </div>
 
           <div className="field">
-            <label htmlFor="fm-slug">Slug</label>
-            <div className="inline-row">
+            <label htmlFor="fm-slug">Address</label>
+            <div className="field-group">
               <input
                 id="fm-slug"
                 type="text"
@@ -94,7 +122,7 @@ export function FrontmatterEditor({
               />
               <button
                 type="button"
-                className="button button--quiet"
+                className="field-group__action"
                 disabled={disabled || !canRename || nextSlug === slug || nextSlug === ''}
                 onClick={() => onRename(nextSlug)}
               >
@@ -102,20 +130,19 @@ export function FrontmatterEditor({
               </button>
             </div>
             <span className="field__hint">
-              The directory name is the published URL. Renaming moves{' '}
-              <span className="mono">/recipes/{slug}/</span> to{' '}
-              <span className="mono">/recipes/{nextSlug === '' ? '…' : nextSlug}/</span> and breaks
-              existing links. {canRename ? '' : 'Save your other changes first.'}
+              The address of this recipe on your site:{' '}
+              <span className="mono">/recipes/{nextSlug === '' ? '…' : nextSlug}/</span>. Changing it
+              breaks any existing links.{canRename ? '' : ' Save your other changes first.'}
             </span>
           </div>
         </div>
       </section>
 
       <section className="section">
-        <h2 className="section__title">Publication</h2>
+        <h2 className="section__title">Publishing</h2>
         <p className="section__note">
-          Only active recipes are published. Draft and archived recipes are validated but
-          never built.
+          Only active recipes appear on your site. Drafts and archived recipes stay here until you
+          publish them.
         </p>
         <div className="grid grid--3">
           <div className="field">
@@ -154,23 +181,22 @@ export function FrontmatterEditor({
           </div>
 
           <div className="field">
-            <label htmlFor="fm-favorite">Favorite</label>
-            <label className="checkbox" htmlFor="fm-favorite">
+            <span className="field__label">Favorite</span>
+            <label className={`toggle-option${form.favorite ? ' toggle-option--on' : ''}`}>
               <input
-                id="fm-favorite"
                 type="checkbox"
                 checked={form.favorite}
                 disabled={disabled}
                 onChange={(event) => set('favorite', event.target.checked)}
               />
-              Highlight this recipe
+              <span>★ Favorite</span>
             </label>
           </div>
         </div>
       </section>
 
       <section className="section">
-        <h2 className="section__title">Timing and yield</h2>
+        <h2 className="section__title">Time and servings</h2>
         <div className="grid grid--4">
           <div className="field">
             <label htmlFor="fm-servings">Servings</label>
@@ -191,7 +217,7 @@ export function FrontmatterEditor({
               ['totalMinutes', 'Total minutes'],
             ] as const
           ).map(([key, label]) => (
-            <div className="field" key={key}>
+            <div className={fieldClass(key)} key={key}>
               <label htmlFor={`fm-${key}`}>{label}</label>
               <input
                 id={`fm-${key}`}
@@ -199,15 +225,17 @@ export function FrontmatterEditor({
                 inputMode="numeric"
                 value={form[key]}
                 disabled={disabled}
+                aria-invalid={errorFor(key) !== undefined}
                 onChange={(event) => set(key, event.target.value)}
               />
+              <FieldMessage message={errorFor(key)} />
             </div>
           ))}
         </div>
       </section>
 
       <section className="section">
-        <h2 className="section__title">Classification</h2>
+        <h2 className="section__title">Tags and cuisine</h2>
         <div className="grid grid--2">
           <TokenListInput
             label="Tags"
@@ -244,16 +272,20 @@ export function FrontmatterEditor({
 
       <section className="section">
         <h2 className="section__title">Images</h2>
+
+        {notices.images !== undefined && (
+          <NoticeBanner notice={notices.images} onDismiss={() => onDismissNotice('images')} />
+        )}
+
         <p className="section__note">
-          Files stored beside <span className="mono">recipe.md</span>. The recipe image is used on
-          cards and in search, and a missing file fails the build, so it cannot be deleted until the
-          field is cleared.
+          The picture shown on cards and in search results. It lives in the recipe folder, so it
+          cannot be deleted while the recipe is using it.
         </p>
 
         {imageMissing && (
           <p className="section__note">
-            <strong>{form.image}</strong> is referenced but not present in this directory. Upload it
-            or clear the recipe image before building.
+            <strong>{form.image}</strong> is missing from the recipe folder. Upload it again, or
+            choose another picture.
           </p>
         )}
 
@@ -264,7 +296,7 @@ export function FrontmatterEditor({
                 ?
               </span>
               <span className="image-row__name mono">{form.image}</span>
-              <span className="badge badge--problem">Referenced, missing</span>
+              <span className="badge badge--problem">Missing</span>
             </li>
           )}
 
@@ -281,7 +313,7 @@ export function FrontmatterEditor({
                 ) : (
                   <button
                     type="button"
-                    className="button button--quiet"
+                    className="button"
                     disabled={disabled}
                     onClick={() => set('image', name)}
                   >
@@ -331,7 +363,7 @@ export function FrontmatterEditor({
           </button>
           <button
             type="button"
-            className="button button--quiet"
+            className="button"
             disabled={disabled || form.image === ''}
             onClick={() => set('image', '')}
           >
@@ -354,7 +386,7 @@ export function FrontmatterEditor({
             />
           </div>
           <div className="field">
-            <label htmlFor="fm-source-url">Source URL</label>
+            <label htmlFor="fm-source-url">Source link</label>
             <input
               id="fm-source-url"
               type="url"
@@ -383,7 +415,7 @@ export function FrontmatterEditor({
               disabled={disabled}
               onChange={(event) => set('updated', event.target.value)}
             />
-            <span className="field__hint">Not set automatically; saving never rewrites it.</span>
+            <span className="field__hint">Nothing changes this on its own.</span>
           </div>
         </div>
       </section>

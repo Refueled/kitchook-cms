@@ -173,7 +173,8 @@ test('an invalid change blocks the save and explains why', () => {
   assert.equal(plan.kind, 'blocked');
   if (plan.kind !== 'blocked') return;
   assert.equal(plan.errors.length, 1);
-  assert.match(plan.errors[0] ?? '', /title/i);
+  assert.equal(plan.errors[0]?.field, 'title');
+  assert.match(plan.errors[0]?.message ?? '', /title/i);
 
   // The action stays available so the reason can be shown, rather than being
   // disabled with no explanation.

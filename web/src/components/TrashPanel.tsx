@@ -1,11 +1,14 @@
 import type { TrashEntry } from '../types.ts';
+import { NoticeBanner, type Notice } from './NoticeBanner.tsx';
 
 interface Props {
   entries: TrashEntry[];
   busy: boolean;
+  notice?: Notice | undefined;
   onRestore: (name: string) => void;
   onRemove: (name: string) => void;
   onEmpty: () => void;
+  onDismissNotice: () => void;
 }
 
 /** The trash stamp is an ISO timestamp with punctuation replaced for the filesystem. */
@@ -21,12 +24,14 @@ function formatDeletedAt(stamp: string | null): string {
  * content for good, so the actions are labelled as permanent rather than
  * relying on the word "delete" alone.
  */
-export function TrashPanel({ entries, busy, onRestore, onRemove, onEmpty }: Props) {
+export function TrashPanel({ entries, busy, notice, onRestore, onRemove, onEmpty, onDismissNotice }: Props) {
   return (
     <details className="trash">
       <summary>
         Trash ({entries.length})
       </summary>
+
+      {notice !== undefined && <NoticeBanner notice={notice} onDismiss={onDismissNotice} />}
 
       {entries.length === 0 ? (
         <p className="empty">Nothing deleted.</p>
@@ -39,7 +44,7 @@ export function TrashPanel({ entries, busy, onRestore, onRemove, onEmpty }: Prop
                 <span className="trash__time">{formatDeletedAt(entry.deletedAt)}</span>
                 <button
                   type="button"
-                  className="button button--quiet trash__action"
+                  className="button button--compact"
                   disabled={busy}
                   aria-label={`Restore ${entry.slug}`}
                   title={`Restore ${entry.slug}`}
@@ -63,7 +68,7 @@ export function TrashPanel({ entries, busy, onRestore, onRemove, onEmpty }: Prop
 
           <button
             type="button"
-            className="button button--danger"
+            className="button"
             disabled={busy}
             onClick={onEmpty}
           >
@@ -71,7 +76,7 @@ export function TrashPanel({ entries, busy, onRestore, onRemove, onEmpty }: Prop
           </button>
 
           <p className="field__hint">
-            Deleting from the trash is permanent. Git history is the only way back.
+            Permanently deletes it. Only your Git history can bring it back.
           </p>
         </>
       )}

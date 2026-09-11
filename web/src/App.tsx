@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ApiError,
   createRecipe,
@@ -18,27 +18,29 @@ import {
   restoreTrashEntry,
   uploadImage,
 } from './api.ts';
-import { toFormState, type RecipeFormState } from './form.ts';
+import { toFormState, type FormError, type RecipeFormState } from './form.ts';
 import { planModeSwitch } from './mode.ts';
 import { describePlan, hasPendingChanges, planSave } from './save.ts';
 import type { BodySection, CookbookInfo, RecipeDetail, RecipeList, TrashEntry } from './types.ts';
 import { BodyEditor } from './components/BodyEditor.tsx';
 import { FrontmatterEditor } from './components/FrontmatterEditor.tsx';
+import { NoticeBanner, type Notice, type NoticeScope } from './components/NoticeBanner.tsx';
 import { RecipeListPane } from './components/RecipeListPane.tsx';
-
-interface Notice {
-  kind: 'ok' | 'error' | 'warning';
-  title: string;
-  detail: string | null;
-}
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** Honour the reduced-motion preference when bringing a message into view. */
+function scrollBehaviour(): ScrollBehavior {
+  if (typeof window.matchMedia !== 'function') return 'auto';
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+}
+
 const EMPTY_LIST: RecipeList = { recipes: [], problems: [] };
 
 export default function App() {
+  const editorPane = useRef<HTMLDivElement>(null);
   const [info, setInfo] = useState<CookbookInfo | null>(null);
   const [list, setList] = useState<RecipeList>(EMPTY_LIST);
   const [fatal, setFatal] = useState<string | null>(null);
@@ -53,7 +55,35 @@ export default function App() {
   const [rawMode, setRawMode] = useState(false);
   const [trash, setTrash] = useState<TrashEntry[]>([]);
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<Notice | null>(null);
+  /**
+   * One message per place, not one for the whole app. An upload failure stays in
+   * the images section instead of appearing at the top of a long editor where it
+   * is out of view at the moment it happens.
+   */
+  const [notices, setNotices] = useState<Partial<Record<NoticeScope, Notice>>>({});
+
+  const showNotice = useCallback((scope: NoticeScope, notice: Notice): void => {
+    setNotices((current) => ({ ...current, [scope]: notice }));
+  }, []);
+
+  const dismissNotice = useCallback((scope: NoticeScope): void => {
+    setNotices((current) => {
+      const next = { ...current };
+      delete next[scope];
+      return next;
+    });
+  }, []);
+
+  /** Messages about the open recipe are dropped when a different one is opened. */
+  const clearRecipeNotices = useCallback((): void => {
+    setNotices((current) => {
+      const next = { ...current };
+      delete next.page;
+      delete next.identity;
+      delete next.images;
+      return next;
+    });
+  }, []);
 
   const refreshList = useCallback(async (): Promise<void> => {
     const [recipes, trashed] = await Promise.all([fetchRecipes(), fetchTrash()]);
@@ -77,12 +107,12 @@ export default function App() {
   const openRecipe = useCallback(
     async (slug: string): Promise<void> => {
       setSelected(slug);
-      setNotice(null);
+      clearRecipeNotices();
 
       const { data, etag: tag } = await fetchRecipe(slug);
       applyDetail(data, tag);
     },
-    [applyDetail],
+    [applyDetail, clearRecipeNotices],
   );
 
   useEffect(() => {
@@ -138,6 +168,12 @@ export default function App() {
 
   const dirty = hasPendingChanges(plan);
 
+  /**
+   * Field-level problems with what is currently typed, so the control can be
+   * marked where it is rather than only in the summary at the top.
+   */
+  const fieldErrors: FormError[] = plan.kind === 'blocked' ? plan.errors : [];
+
   // Whichever of these belongs to the mode being left is what a switch would
   // discard. Only one can be set at a time, because only one mode is active.
   const rawDirty = plan.kind === 'document';
@@ -149,7 +185,15 @@ export default function App() {
     if (plan.kind === 'idle' || plan.kind === 'unchanged') return;
 
     if (plan.kind === 'blocked') {
-      setNotice({ kind: 'error', title: 'Cannot save yet', detail: plan.errors.join(' ') });
+      showNotice('page', {
+        kind: 'error',
+        title: 'Cannot save yet',
+        detail: plan.errors.map((problem) => problem.message).join(' '),
+      });
+      // The message sits under the header and the fields it is about are near the
+      // top of the editor, so bring them into view rather than reporting into
+      // empty space below the fold.
+      editorPane.current?.scrollTo({ top: 0, behavior: scrollBehaviour() });
       return;
     }
 
@@ -177,7 +221,7 @@ export default function App() {
       applyDetail(fresh.data, fresh.etag);
       await refreshList();
 
-      setNotice(
+      showNotice('page',
         plan.kind === 'document'
           ? {
               kind: 'ok',
@@ -189,7 +233,7 @@ export default function App() {
           : {
               kind: 'ok',
               title: `Saved ${selected}`,
-              detail: `Updated ${describePlan(plan)}. Only what changed was rewritten.`,
+              detail: `Updated ${describePlan(plan)}.`,
             },
       );
     } catch (error) {
@@ -205,14 +249,15 @@ export default function App() {
           // The recipe may have been deleted; the notice below still applies.
         }
 
-        setNotice({
+        showNotice('page', {
           kind: 'warning',
-          title: 'This recipe changed on disk',
+          title: 'This recipe was changed somewhere else',
           detail:
-            'Your edits are still here. Save again to apply only what you changed on top of the newer version, or revert to discard your edits.',
+            'Your edits are still here. Save again to keep both sets of changes, or revert to discard yours.',
         });
+        editorPane.current?.scrollTo({ top: 0, behavior: scrollBehaviour() });
       } else {
-        setNotice({
+        showNotice('page', {
           kind: 'error',
           title: plan.kind === 'document' ? 'Not saved' : 'Save failed',
           detail: messageOf(error),
@@ -229,13 +274,13 @@ export default function App() {
       await createRecipe(slug, 'draft');
       await refreshList();
       await openRecipe(slug);
-      setNotice({
+      showNotice('recipes', {
         kind: 'ok',
         title: `Created ${slug}`,
-        detail: 'Scaffolded with the conventional sections and left as a draft.',
+        detail: 'It starts as a draft with the usual sections.',
       });
     } catch (error) {
-      setNotice({ kind: 'error', title: 'Could not create recipe', detail: messageOf(error) });
+      showNotice('recipes', { kind: 'error', title: 'Could not create recipe', detail: messageOf(error) });
     } finally {
       setBusy(false);
     }
@@ -259,13 +304,13 @@ export default function App() {
       // Loading the new slug clears the notice, so the confirmation is set after.
       await openRecipe(data.to);
 
-      setNotice({
+      showNotice('identity', {
         kind: 'ok',
         title: `Renamed to ${data.to}`,
-        detail: `Published at ${data.url}. ${data.previousUrl} no longer exists.`,
+        detail: `Your site now uses ${data.url}. Links to the old address will stop working.`,
       });
     } catch (error) {
-      setNotice({ kind: 'error', title: 'Rename failed', detail: messageOf(error) });
+      showNotice('identity', { kind: 'error', title: 'Rename failed', detail: messageOf(error) });
     } finally {
       setBusy(false);
     }
@@ -289,9 +334,13 @@ export default function App() {
       setEtag(null);
       await refreshList();
 
-      setNotice({ kind: 'ok', title: `Moved ${data.slug} to trash`, detail: data.trashPath });
+      showNotice('page', {
+        kind: 'ok',
+        title: `Moved ${data.slug} to the trash`,
+        detail: 'You can put it back from the trash below.',
+      });
     } catch (error) {
-      setNotice({ kind: 'error', title: 'Delete failed', detail: messageOf(error) });
+      showNotice('page', { kind: 'error', title: 'Delete failed', detail: messageOf(error) });
     } finally {
       setBusy(false);
     }
@@ -309,21 +358,21 @@ export default function App() {
       const fresh = await fetchRecipe(selected);
       setDetail(fresh.data);
 
-      setNotice({
+      showNotice('images', {
         kind: 'ok',
         title: `Uploaded ${name}`,
-        detail: 'Save to reference it from the frontmatter.',
+        detail: 'Save the recipe to use it.',
       });
     } catch (error) {
       if (error instanceof ApiError && error.code === 'ALREADY_EXISTS') {
         setForm({ ...form, image: file.name });
-        setNotice({
+        showNotice('images', {
           kind: 'warning',
-          title: `${file.name} already exists`,
-          detail: 'Selected the existing file instead of replacing it.',
+          title: `${file.name} is already in this recipe`,
+          detail: 'It was selected instead of uploading a second copy.',
         });
       } else {
-        setNotice({ kind: 'error', title: 'Upload failed', detail: messageOf(error) });
+        showNotice('images', { kind: 'error', title: 'Upload failed', detail: messageOf(error) });
       }
     } finally {
       setBusy(false);
@@ -349,13 +398,13 @@ export default function App() {
       const fresh = await fetchRecipe(selected);
       setDetail(fresh.data);
 
-      setNotice({
+      showNotice('images', {
         kind: 'ok',
         title: `Deleted ${name}`,
-        detail: 'The file is gone from the recipe directory.',
+        detail: 'It is no longer in the recipe folder.',
       });
     } catch (error) {
-      setNotice({ kind: 'error', title: 'Could not delete image', detail: messageOf(error) });
+      showNotice('images', { kind: 'error', title: 'Could not delete image', detail: messageOf(error) });
     } finally {
       setBusy(false);
     }
@@ -367,13 +416,13 @@ export default function App() {
       const { data } = await restoreTrashEntry(name);
       await refreshList();
 
-      setNotice({
+      showNotice('trash', {
         kind: 'ok',
         title: `Restored ${data.slug}`,
-        detail: `Back in the collection at ${data.url}.`,
+        detail: 'It is back in your cookbook.',
       });
     } catch (error) {
-      setNotice({
+      showNotice('trash', {
         kind: 'error',
         title: 'Could not restore',
         detail: messageOf(error),
@@ -393,9 +442,9 @@ export default function App() {
     try {
       await removeTrashEntry(name);
       await refreshList();
-      setNotice({ kind: 'ok', title: 'Removed from the trash', detail: name });
+      showNotice('trash', { kind: 'ok', title: 'Removed from the trash', detail: name });
     } catch (error) {
-      setNotice({ kind: 'error', title: 'Could not remove the entry', detail: messageOf(error) });
+      showNotice('trash', { kind: 'error', title: 'Could not remove the entry', detail: messageOf(error) });
     } finally {
       setBusy(false);
     }
@@ -411,13 +460,13 @@ export default function App() {
     try {
       const { data } = await emptyTrash();
       await refreshList();
-      setNotice({
+      showNotice('trash', {
         kind: 'ok',
         title: 'Emptied the trash',
         detail: `${data.removed} recipe${data.removed === 1 ? '' : 's'} permanently deleted.`,
       });
     } catch (error) {
-      setNotice({ kind: 'error', title: 'Could not empty the trash', detail: messageOf(error) });
+      showNotice('trash', { kind: 'error', title: 'Could not empty the trash', detail: messageOf(error) });
     } finally {
       setBusy(false);
     }
@@ -477,14 +526,16 @@ export default function App() {
           trash={trash}
           selected={selected}
           busy={busy}
+          notices={notices}
           onSelect={(slug) => void openRecipe(slug)}
           onCreate={(slug) => void create(slug)}
           onRestoreTrashEntry={(name) => void restoreTrashed(name)}
           onRemoveTrashEntry={(name) => void removeTrashed(name)}
           onEmptyTrash={() => void emptyAllTrash()}
+          onDismissNotice={dismissNotice}
         />
 
-        <div className="editor-pane">
+        <div className="editor-pane" ref={editorPane}>
           {fatal !== null && (
             <div className="empty">
               <p>
@@ -518,28 +569,28 @@ export default function App() {
                       disabled={busy || frontmatterBroken}
                       title={
                         frontmatterBroken
-                          ? 'The frontmatter does not parse, so there is nothing to structure yet'
-                          : 'Edit with fields and section controls'
+                          ? 'These details cannot be read, so there is nothing to fill in yet'
+                          : 'Fill in the details with the form'
                       }
                       onClick={() => switchMode(false)}
                     >
-                      Structured
+                      Form
                     </button>
                     <button
                       type="button"
                       className="mode-toggle__option"
                       aria-pressed={effectiveRawMode}
                       disabled={busy}
-                      title="Edit the whole document as Markdown"
+                      title="Edit the whole file as plain text"
                       onClick={() => switchMode(true)}
                     >
-                      Raw
+                      Plain text
                     </button>
                   </div>
 
                   <button
                     type="button"
-                    className="button button--quiet"
+                    className="button"
                     disabled={busy}
                     onClick={() => void openRecipe(selected)}
                   >
@@ -547,7 +598,7 @@ export default function App() {
                   </button>
                   <button
                     type="button"
-                    className="button button--danger"
+                    className="button"
                     disabled={busy}
                     onClick={() => void remove()}
                   >
@@ -564,27 +615,18 @@ export default function App() {
                 </div>
               </div>
 
-              {notice !== null && (
-                <div className={`notice notice--${notice.kind}`} role="status">
-                  <span className="notice__body">
-                    <span className="notice__title">{notice.title}</span>
-                    {notice.detail !== null && <span>{notice.detail}</span>}
-                  </span>
-                  <button
-                    type="button"
-                    className="button button--quiet"
-                    aria-label="Dismiss"
-                    onClick={() => setNotice(null)}
-                  >
-                    ×
-                  </button>
-                </div>
+              {notices.page !== undefined && (
+                <NoticeBanner
+                  notice={notices.page}
+                  placement="page"
+                  onDismiss={() => dismissNotice('page')}
+                />
               )}
 
               {effectiveRawMode ? (
                 <section className="section">
                   <h2 className="section__title">
-                    {frontmatterBroken ? 'Frontmatter needs repair' : 'Raw document'}
+                    {frontmatterBroken ? 'These recipe details need fixing' : 'Editing as text'}
                     {frontmatterBroken && <span className="badge badge--problem">Invalid</span>}
                   </h2>
 
@@ -592,14 +634,13 @@ export default function App() {
 
                   <p className="section__note">
                     {frontmatterBroken
-                      ? 'Fix the block and save. The whole file is shown, so a malformed or missing delimiter can be repaired too.'
-                      : 'The whole file as Markdown. Structured controls are bypassed, and the file is rewritten from what is here.'}{' '}
-                    Nothing is written unless the result parses and satisfies the same contract the
-                    generator enforces.
+                      ? 'Fix it and save. The whole file is shown, so a missing or broken separator can be repaired here too.'
+                      : 'The whole file as plain text. The form controls are bypassed, and the file is saved exactly as written here.'}{' '}
+                    Nothing is saved unless the result is valid.
                   </p>
 
                   <div className="field">
-                    <label htmlFor="raw-document">Recipe document</label>
+                    <label htmlFor="raw-document">Recipe file</label>
                     <textarea
                       id="raw-document"
                       className="repair-editor"
@@ -620,6 +661,9 @@ export default function App() {
                       images={detail.images}
                       disabled={busy}
                       canRename={!dirty}
+                      errors={fieldErrors}
+                      notices={notices}
+                      onDismissNotice={dismissNotice}
                       imageUrlFor={(name) => imageUrl(detail.slug, name)}
                       onChange={setForm}
                       onUpload={(file) => void upload(file)}

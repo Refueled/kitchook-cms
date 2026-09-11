@@ -47,10 +47,16 @@ export function toFormState(view: FrontmatterView): RecipeFormState {
   };
 }
 
+/** A validation message, tied to the field it is about so the control can be marked. */
+export interface FormError {
+  field: keyof RecipeFormState;
+  message: string;
+}
+
 export interface PatchResult {
   /** Only the fields the user actually changed. */
   patch: Record<string, unknown>;
-  errors: string[];
+  errors: FormError[];
 }
 
 function sameList(left: string[], right: string[]): boolean {
@@ -82,10 +88,10 @@ const LIST_FIELDS = [
  */
 export function buildPatch(initial: RecipeFormState, current: RecipeFormState): PatchResult {
   const patch: Record<string, unknown> = {};
-  const errors: string[] = [];
+  const errors: FormError[] = [];
 
   const title = current.title.trim();
-  if (title === '') errors.push('A title is required.');
+  if (title === '') errors.push({ field: 'title', message: 'A title is required.' });
   else if (title !== initial.title.trim()) patch.title = title;
 
   const description = current.description.trim();
@@ -110,7 +116,7 @@ export function buildPatch(initial: RecipeFormState, current: RecipeFormState): 
     if (value === initial[formKey].trim()) continue;
 
     if (value === '') patch[field] = null;
-    else if (!INTEGER.test(value)) errors.push(`${label} must be a whole number.`);
+    else if (!INTEGER.test(value)) errors.push({ field: formKey, message: `${label} must be a whole number.` });
     else patch[field] = Number(value);
   }
 

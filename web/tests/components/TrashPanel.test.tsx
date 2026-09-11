@@ -12,6 +12,7 @@ function renderPanel(entries: TrashEntry[], overrides: Partial<Parameters<typeof
     onRestore: vi.fn(),
     onRemove: vi.fn(),
     onEmpty: vi.fn(),
+    onDismissNotice: vi.fn(),
   };
 
   render(<TrashPanel entries={entries} busy={false} {...handlers} {...overrides} />);

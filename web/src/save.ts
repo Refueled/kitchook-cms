@@ -1,4 +1,4 @@
-import { buildPatch, type RecipeFormState } from './form.ts';
+import { buildPatch, type FormError, type RecipeFormState } from './form.ts';
 import type { BodySection, BodySectionContent } from './types.ts';
 
 /**
@@ -36,7 +36,7 @@ export type SavePlan =
   /** The recipe is open but nothing would be written. */
   | { kind: 'unchanged' }
   /** There are changes, but they cannot be saved as they stand. */
-  | { kind: 'blocked'; errors: string[] }
+  | { kind: 'blocked'; errors: FormError[] }
   /** Replace the whole document, from the raw editor. */
   | { kind: 'document'; text: string }
   /** Patch the named frontmatter fields and the listed body sections. */

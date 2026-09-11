@@ -82,7 +82,7 @@ function ItemRows({ items, ordered, disabled, onChange }: ItemRowsProps) {
 
       <button
         type="button"
-        className="button button--quiet"
+        className="button button--compact"
         disabled={disabled}
         onClick={() => onChange([...items, ''])}
       >
@@ -124,7 +124,7 @@ function GroupedListEditor({ groups, ordered, disabled, onChange }: GroupedProps
             />
             <button
               type="button"
-              className="button button--quiet"
+              className="button button--compact"
               disabled={disabled}
               onClick={() => onChange(groups.filter((_, position) => position !== index))}
             >
@@ -143,7 +143,7 @@ function GroupedListEditor({ groups, ordered, disabled, onChange }: GroupedProps
 
       <button
         type="button"
-        className="button button--quiet"
+        className="button button--compact"
         disabled={disabled}
         onClick={() => onChange([...groups, { name: null, items: [] }])}
       >
@@ -172,8 +172,8 @@ export function BodyEditor({ sections, disabled, onChange }: SectionProps) {
 
             {!section.structured && (
               <p className="section__note">
-                This section does not match a known list shape, so it is edited as Markdown
-                exactly as written. Nothing is restructured.
+                This part is not a simple list, so it is edited as plain text. Nothing in it gets
+                rearranged.
               </p>
             )}
 

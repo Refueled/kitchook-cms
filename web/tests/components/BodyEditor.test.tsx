@@ -129,7 +129,7 @@ describe('BodyEditor', () => {
     const textarea = screen.getByLabelText('Optional Ingredients Markdown') as HTMLTextAreaElement;
     expect(textarea.value).toBe('From the fridge.');
     expect(screen.getByText('Markdown')).toBeDefined();
-    expect(screen.getByText(/does not match a known list shape/i)).toBeDefined();
+    expect(screen.getByText(/not a simple list/i)).toBeDefined();
   });
 
   test('editing raw Markdown reports the whole markdown back', () => {
