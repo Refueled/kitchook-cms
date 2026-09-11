@@ -21,12 +21,68 @@ A recipe collection is the source of truth, and a bug in a content manager can d
 
 Nothing in this layer reaches the network.
 
+## What this is, and what it is not
+
+A separate, optional add-on for a KitchooK! cookbook. It reads, writes, and deletes
+recipes in a content directory you already have. It is not part of the generator
+and the generator does not know it exists.
+
+That independence is structural, not a convention:
+
+- The generator's dependencies do not mention this project. Its source contains no
+  reference to it beyond a comment describing the shared contract.
+- The dependency only points one way. This project depends on the published
+  [`@kitchook/recipe-schema`](https://www.npmjs.com/package/@kitchook/recipe-schema)
+  package, the same contract the generator enforces, and never on generator code.
+  That is why it can produce valid recipes without sharing a line of
+  implementation: it validates against the same published schema the build uses.
+- A cookbook that has never seen this tool builds normally, and one that has
+  leftover manager state builds identically because the generator ignores it.
+
+So: install either one alone, in any order. Delete this project and your cookbook
+is untouched. Nothing here is required to build or serve a cookbook.
+
+The only thing this tool leaves inside a cookbook is `.kitchook-cms/`, and only
+when a recipe is deleted, because that is where the trash lives. Removing that
+directory by hand costs nothing but the ability to undo a deletion.
+
+## Installing
+
+There is no npm package. Clone it, like the generator:
+
+```sh
+git clone https://github.com/Refueled/kitchook-cms.git
+cd kitchook-cms
+npm run setup
+```
+
+`setup` installs the server and interface dependencies with lifecycle scripts
+disabled, then builds the interface, so the server has something to serve.
+
+Then point it at a cookbook:
+
+```sh
+npm run cms -- serve --content-dir ../my-cookbook
+```
+
+Open the address it prints. It also works without arguments if you run it from
+inside the cookbook, or with `KITCHOOK_CONTENT_DIR` set.
+
+To check a cookbook without starting anything:
+
+```sh
+npm run cms -- doctor --content-dir ../my-cookbook
+```
+
 ## Requirements
 
 Node.js 22.12 or newer, and npm 9.6.5 or newer.
 
+For development:
+
 ```sh
 npm ci --ignore-scripts
+npm --prefix web ci --ignore-scripts
 npm test
 npm run check
 npm run ui:check
