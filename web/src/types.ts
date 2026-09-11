@@ -47,12 +47,34 @@ export interface RecipeList {
   problems: RecipeProblem[];
 }
 
+export interface BodyGroup {
+  name: string | null;
+  items: string[];
+}
+
+export type BodySectionContent =
+  | { kind: 'ingredients'; groups: BodyGroup[] }
+  | { kind: 'instructions'; groups: BodyGroup[] }
+  | { kind: 'list'; items: string[] }
+  | { kind: 'raw'; markdown: string };
+
+export interface BodySection {
+  index: number;
+  heading: string;
+  content: BodySectionContent;
+  /** Original text, preserved unless this section is edited. */
+  raw: string;
+  /** False when the section is exposed as raw Markdown because it did not parse cleanly. */
+  structured: boolean;
+}
+
 export interface RecipeDetail {
   slug: string;
   text: string;
   body: string;
   frontmatter: FrontmatterView | null;
   frontmatterError: string | null;
+  sections: BodySection[];
   images: string[];
 }
 

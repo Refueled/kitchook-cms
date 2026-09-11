@@ -86,6 +86,18 @@ export function joinRecipeDocument(prefix: string, source: string, suffix: strin
 }
 
 /**
+ * The closing delimiter and body, without the frontmatter. Because the suffix
+ * ends with the body, the delimiter is whatever precedes it, which keeps the
+ * separator between them byte-exact when only the body is rewritten.
+ */
+export function splitSuffix(parts: SplitRecipeDocument): { closer: string; body: string } {
+  return {
+    closer: parts.suffix.slice(0, parts.suffix.length - parts.body.length),
+    body: parts.body,
+  };
+}
+
+/**
  * Serialize a parsed document back to YAML source.
  *
  * `lineWidth: 0` disables folding, which would otherwise rewrap long values at

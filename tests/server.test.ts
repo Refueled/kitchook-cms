@@ -664,3 +664,173 @@ test('a frontmatter patch body without a patch object is rejected', async (t) =>
   );
   assert.equal(response.status, 400);
 });
+
+test('reading a recipe returns its body sections', async (t) => {
+  const { server } = await withRichRecipe(t);
+
+  const body = (await (await api(server, '/api/recipes/chicken-tikka-masala')).json()) as {
+    sections: Array<{ index: number; heading: string; structured: boolean; content: { kind: string } }>;
+  };
+
+  assert.deepEqual(
+    body.sections.map((section) => [section.heading, section.content.kind, section.structured]),
+    [
+      ['Ingredients', 'ingredients', true],
+      ['Instructions', 'instructions', true],
+    ],
+  );
+});
+
+test('a body patch edits one section and leaves the frontmatter untouched', async (t) => {
+  const { fixture, server } = await withRichRecipe(t);
+  const etag = (await api(server, '/api/recipes/chicken-tikka-masala')).headers.get('etag');
+  assert.ok(etag);
+
+  const response = await json(
+    server,
+    '/api/recipes/chicken-tikka-masala/body',
+    'PUT',
+    {
+      patch: {
+        0: {
+          kind: 'ingredients',
+          groups: [{ name: null, items: ['3 lb chicken thighs', '1 cup yogurt'] }],
+        },
+      },
+    },
+    { 'if-match': etag },
+  );
+
+  assert.equal(response.status, 200);
+  assert.equal(((await response.json()) as { changed: boolean }).changed, true);
+  assert.notEqual(response.headers.get('etag'), etag);
+
+  const onDisk = await readFile(recipeFile(fixture), 'utf8');
+  assert.match(onDisk, /- 3 lb chicken thighs/);
+  assert.match(onDisk, /- 1 cup yogurt/);
+  assert.match(onDisk, /1\. Cook it\./);
+  assert.match(onDisk, /# keep this comment/);
+  assert.match(onDisk, /^title: Chicken Tikka Masala$/m);
+});
+
+test('a body patch that changes nothing leaves the file untouched', async (t) => {
+  const { fixture, server } = await withRichRecipe(t);
+  const before = await readFile(recipeFile(fixture), 'utf8');
+  const read = await api(server, '/api/recipes/chicken-tikka-masala');
+  const etag = read.headers.get('etag');
+  assert.ok(etag);
+
+  const { sections } = (await read.json()) as { sections: Array<{ index: number; content: unknown }> };
+  const patch = Object.fromEntries(sections.map((section) => [String(section.index), section.content]));
+
+  const response = await json(
+    server,
+    '/api/recipes/chicken-tikka-masala/body',
+    'PUT',
+    { patch },
+    { 'if-match': etag },
+  );
+
+  assert.equal(response.status, 200);
+  assert.equal(((await response.json()) as { changed: boolean }).changed, false);
+  assert.equal(response.headers.get('etag'), etag);
+  assert.equal(await readFile(recipeFile(fixture), 'utf8'), before);
+});
+
+test('a body patch requires a matching entity tag', async (t) => {
+  const { fixture, server } = await withRichRecipe(t);
+  const before = await readFile(recipeFile(fixture), 'utf8');
+  const patch = { 0: { kind: 'ingredients', groups: [{ name: null, items: ['x'] }] } };
+
+  const missing = await json(server, '/api/recipes/chicken-tikka-masala/body', 'PUT', { patch });
+  assert.equal(missing.status, 428);
+
+  const stale = await json(
+    server,
+    '/api/recipes/chicken-tikka-masala/body',
+    'PUT',
+    { patch },
+    { 'if-match': '"stale"' },
+  );
+  assert.equal(stale.status, 412);
+  assert.equal(await readFile(recipeFile(fixture), 'utf8'), before);
+});
+
+test('an invalid body patch is rejected without touching the file', async (t) => {
+  const { fixture, server } = await withRichRecipe(t);
+  const before = await readFile(recipeFile(fixture), 'utf8');
+  const etag = (await api(server, '/api/recipes/chicken-tikka-masala')).headers.get('etag');
+  assert.ok(etag);
+
+  const cases: Array<Record<string, unknown>> = [
+    // Unknown section index.
+    { 9: { kind: 'ingredients', groups: [] } },
+    // Kind does not match the section on disk.
+    { 0: { kind: 'list', items: ['x'] } },
+    // A value that would become a heading.
+    { 1: { kind: 'instructions', groups: [{ name: null, items: ['## Injected'] }] } },
+    // A value that would add a second line.
+    { 1: { kind: 'instructions', groups: [{ name: null, items: ['ok\n## Injected'] }] } },
+    // Non-numeric key.
+    { ingredients: { kind: 'ingredients', groups: [] } },
+  ];
+
+  for (const patch of cases) {
+    const response = await json(
+      server,
+      '/api/recipes/chicken-tikka-masala/body',
+      'PUT',
+      { patch },
+      { 'if-match': etag },
+    );
+    assert.equal(response.status, 422, JSON.stringify(patch));
+  }
+
+  assert.equal(await readFile(recipeFile(fixture), 'utf8'), before);
+});
+
+test('an unrecognised section can only be edited as raw Markdown', async (t) => {
+  const odd = [
+    '---',
+    'title: Odd Recipe',
+    '---',
+    '',
+    '## Optional Ingredients',
+    'Vegetables: whatever is in the fridge.',
+    '',
+    '## Instructions',
+    '',
+    '1. Cook.',
+    '',
+  ].join('\n');
+
+  const { server } = await withServer(t, { recipes: { 'odd-recipe': odd } });
+  const read = await api(server, '/api/recipes/odd-recipe');
+  const etag = read.headers.get('etag');
+  assert.ok(etag);
+
+  const { sections } = (await read.json()) as {
+    sections: Array<{ index: number; heading: string; structured: boolean; content: { kind: string } }>;
+  };
+  assert.equal(sections[0]?.content.kind, 'raw');
+  assert.equal(sections[0]?.structured, false);
+
+  // Restructuring it would silently change the author's prose into a list.
+  const restructured = await json(
+    server,
+    '/api/recipes/odd-recipe/body',
+    'PUT',
+    { patch: { 0: { kind: 'ingredients', groups: [{ name: null, items: ['Vegetables'] }] } } },
+    { 'if-match': etag },
+  );
+  assert.equal(restructured.status, 422);
+
+  const asRaw = await json(
+    server,
+    '/api/recipes/odd-recipe/body',
+    'PUT',
+    { patch: { 0: { kind: 'raw', markdown: 'Vegetables: whatever is left.' } } },
+    { 'if-match': etag },
+  );
+  assert.equal(asRaw.status, 200);
+});

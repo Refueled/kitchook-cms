@@ -6,7 +6,7 @@ Point it at a content directory you already have on disk — the same directory 
 
 ## Status
 
-Early. The repository contains the **write-safety layer**, a `doctor` command, the **local HTTP API**, and the **recipe list with a structured frontmatter editor**. Editing recipe bodies comes next.
+Early, but usable. The repository contains the **write-safety layer**, a `doctor` command, the **local HTTP API**, and an editing interface with a recipe list, a structured **frontmatter editor**, and a structured **body editor** for ingredients and instructions.
 
 ## The safety model
 
@@ -78,8 +78,10 @@ npm run cms -- serve --content-dir ../my-cookbook
 | `PUT` | `/api/config` | Replace the instance configuration. |
 | `GET` | `/api/recipes` | Recipe tree plus anything the manager refuses to interpret. |
 | `POST` | `/api/recipes` | Create a recipe from a slug, with an optional `text` and `status`. |
-| `GET` | `/api/recipes/:slug` | Recipe Markdown and its image names. |
-| `PUT` | `/api/recipes/:slug` | Replace a recipe's Markdown. |
+| `GET` | `/api/recipes/:slug` | Recipe Markdown, parsed frontmatter, body sections, and image names. |
+| `PUT` | `/api/recipes/:slug` | Replace a recipe's Markdown wholesale. |
+| `PUT` | `/api/recipes/:slug/frontmatter` | Patch named frontmatter fields. |
+| `PUT` | `/api/recipes/:slug/body` | Patch body sections, keyed by section index. |
 | `DELETE` | `/api/recipes/:slug` | Move a recipe to the manager trash. |
 | `POST` | `/api/recipes/:slug/images?name=<file>` | Upload an image; the raw bytes are the body. |
 | `GET` | `/api/recipes/:slug/images/:name` | Serve an image. |
@@ -139,23 +141,39 @@ The server serves the built assets at the same origin as the API and falls back 
 
 - Lists recipes with search and a status filter, surfacing anything the manager will not interpret (a stray file in `recipes/`, a symbolic link, an invalid slug, a missing or invalid `recipe.md`).
 - Edits every frontmatter field through structured controls: title, description, status, difficulty, favourite, servings, the three minute fields, tags, categories, cuisine, meal, aliases, image, source, and the two dates.
+- Edits the recipe body as structure rather than prose: ingredient groups and items, instruction groups and steps, and notes or variations as lists. Items can be added, removed, and reordered.
 - Creates recipes from a slug, scaffolded with the conventional sections and left as a draft.
 - Uploads and selects images, and warns when the referenced image does not exist.
 - Soft-deletes to the manager trash.
 
+### How the body is understood
+
+The generator treats Markdown as canonical and reads only ingredients from it, so everything else in the body is prose the author owns. The editor therefore recognises section shapes and refuses to guess at anything else:
+
+| Section | Treated as |
+| --- | --- |
+| A level-two heading ending in `Ingredients` | Bullet groups, with optional `###` group headings |
+| `Instructions`, `Directions`, `Method`, `Steps` | Numbered groups, with optional `###` group headings and numbering restarting per group |
+| `Notes`, `Variations` | A bullet list |
+| Anything else | Raw Markdown, edited verbatim |
+
+A section is only offered as structure when every line matches that shape. A heading that looks like ingredients but holds prose, or a list with indented nesting, falls back to raw Markdown and is labelled as such in the interface. This is why `Optional Ingredients` in a real cookbook — which the generator does read for search — is never silently turned into a bullet list.
+
 ### What it does not do yet
 
-- The recipe body is shown read-only. The structured ingredient and instruction editor is the next piece.
 - Slugs cannot be renamed, because the directory name is the published URL.
-- Trash cannot be emptied or permanently deleted.
+- Trash cannot be emptied or permanently deleted, and images cannot be deleted.
+- A recipe whose frontmatter does not parse can be read but not repaired in the interface, because structured editing needs a valid block. The raw text and the parse error are shown.
 
 ### Why the diffs stay small
 
-Saving sends a **patch of only the fields that changed**, and the server applies it through the YAML document API rather than re-serializing a plain object. Untouched keys keep their original quoting, indentation, order, and comments; new keys are appended.
+Frontmatter saves send a **patch of only the fields that changed**, and the server applies it through the YAML document API rather than re-serializing a plain object. Untouched keys keep their original quoting, indentation, order, and comments; new keys are appended.
+
+Body saves work the same way at section granularity: only sections whose content changed are re-rendered, and every other section is written from its original text. A cross-reference of the body is never reformatted as a side effect of editing one list.
 
 Two YAML defaults would otherwise churn every file: folding long values at 80 columns, and appending a trailing newline. Both are disabled, which makes re-rendering unmodified source byte-identical. A save that changes one field changes exactly one line, and a save that changes nothing does not rewrite the file at all.
 
-When a file changes underneath you, the save is refused rather than silently clobbering. Because the write is a patch, saving again merges your changed fields on top of the newer version instead of discarding either side.
+When a file changes underneath you, the save is refused rather than silently clobbering. Because every write is a patch, saving again merges your changes on top of the newer version instead of discarding either side.
 
 ## Layout
 
@@ -168,6 +186,7 @@ src/core/
   file-store.ts       Entity tags, conflict detection, text and binary writes.
   instance-config.ts  Strict instance-configuration validation and serialization.
   frontmatter.ts      Frontmatter split, validation, patching, and the form view.
+  recipe-body.ts      Body section parsing, rendering, and patch validation.
   recipes.ts          Recipe tree inspection, document and image writes, soft delete.
 src/server/
   security.ts         Host, origin, and request-header policy.
@@ -180,7 +199,7 @@ web/src/
   api.ts              Typed client for the local API.
   form.ts             Form state and minimal-patch computation.
   App.tsx             Editor shell.
-  components/         Recipe list, frontmatter editor, token list input.
+  components/         Recipe list, frontmatter editor, body editor, token list input.
   styles.css          Dashboard layout over the shared identity tokens.
 ```
 

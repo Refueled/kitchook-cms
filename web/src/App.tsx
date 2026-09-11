@@ -7,11 +7,19 @@ import {
   fetchRecipe,
   fetchRecipes,
   imageUrl,
+  patchBody,
   patchFrontmatter,
   uploadImage,
 } from './api.ts';
 import { buildPatch, toFormState, type RecipeFormState } from './form.ts';
-import type { CookbookInfo, RecipeDetail, RecipeList } from './types.ts';
+import type {
+  BodySection,
+  BodySectionContent,
+  CookbookInfo,
+  RecipeDetail,
+  RecipeList,
+} from './types.ts';
+import { BodyEditor } from './components/BodyEditor.tsx';
 import { FrontmatterEditor } from './components/FrontmatterEditor.tsx';
 import { RecipeListPane } from './components/RecipeListPane.tsx';
 
@@ -36,6 +44,8 @@ export default function App() {
   const [etag, setEtag] = useState<string | null>(null);
   const [form, setForm] = useState<RecipeFormState | null>(null);
   const [initial, setInitial] = useState<RecipeFormState | null>(null);
+  const [sections, setSections] = useState<BodySection[] | null>(null);
+  const [initialSections, setInitialSections] = useState<BodySection[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
 
@@ -44,18 +54,28 @@ export default function App() {
     setList(data);
   }, []);
 
-  const openRecipe = useCallback(async (slug: string): Promise<void> => {
-    setSelected(slug);
-    setNotice(null);
-
-    const { data, etag: tag } = await fetchRecipe(slug);
+  /** Replace loaded state. Used when discarding edits, never on a conflict. */
+  const applyDetail = useCallback((data: RecipeDetail, tag: string | null): void => {
     setDetail(data);
     setEtag(tag);
 
     const state = data.frontmatter === null ? null : toFormState(data.frontmatter);
     setForm(state);
     setInitial(state);
+    setSections(data.sections);
+    setInitialSections(data.sections);
   }, []);
+
+  const openRecipe = useCallback(
+    async (slug: string): Promise<void> => {
+      setSelected(slug);
+      setNotice(null);
+
+      const { data, etag: tag } = await fetchRecipe(slug);
+      applyDetail(data, tag);
+    },
+    [applyDetail],
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -88,7 +108,30 @@ export default function App() {
     [form, initial],
   );
 
-  const dirty = diff !== null && diff.errors.length === 0 && Object.keys(diff.patch).length > 0;
+  /**
+   * Only sections whose content differs are sent, and the server rewrites only
+   * those sections. Every other section keeps its original text on disk.
+   */
+  const bodyPatch = useMemo((): Record<string, BodySectionContent> => {
+    if (sections === null || initialSections === null) return {};
+
+    const patch: Record<string, BodySectionContent> = {};
+
+    for (const section of sections) {
+      const before = initialSections.find((candidate) => candidate.index === section.index);
+      if (before === undefined) continue;
+
+      if (JSON.stringify(before.content) !== JSON.stringify(section.content)) {
+        patch[String(section.index)] = section.content;
+      }
+    }
+
+    return patch;
+  }, [sections, initialSections]);
+
+  const frontmatterDirty =
+    diff !== null && diff.errors.length === 0 && Object.keys(diff.patch).length > 0;
+  const dirty = frontmatterDirty || Object.keys(bodyPatch).length > 0;
 
   async function save(): Promise<void> {
     if (selected === null || form === null || initial === null) return;
@@ -100,32 +143,48 @@ export default function App() {
       return;
     }
 
-    if (Object.keys(result.patch).length === 0) {
+    const fields = Object.keys(result.patch).length;
+    const changedSections = Object.keys(bodyPatch).length;
+
+    if (fields === 0 && changedSections === 0) {
       setNotice({ kind: 'ok', title: 'Nothing to save', detail: null });
       return;
     }
 
     setBusy(true);
-    try {
-      const { data, etag: nextEtag } = await patchFrontmatter(selected, result.patch, etag);
-      const next = toFormState(data.frontmatter);
+    const written: string[] = [];
 
-      setEtag(nextEtag);
-      setForm(next);
-      setInitial(next);
+    try {
+      // The entity tag rotates after each write, so the second write must use
+      // the tag returned by the first.
+      let currentEtag = etag;
+
+      if (fields > 0) {
+        const response = await patchFrontmatter(selected, result.patch, currentEtag);
+        currentEtag = response.etag;
+        written.push(`${fields} field${fields === 1 ? '' : 's'}`);
+      }
+
+      if (changedSections > 0) {
+        const response = await patchBody(selected, bodyPatch, currentEtag);
+        currentEtag = response.etag;
+        written.push(`${changedSections} section${changedSections === 1 ? '' : 's'}`);
+      }
+
+      const fresh = await fetchRecipe(selected);
+      applyDetail(fresh.data, fresh.etag);
       await refreshList();
 
       setNotice({
         kind: 'ok',
         title: `Saved ${selected}`,
-        detail: `Updated ${Object.keys(result.patch).length} field(s). Only those fields changed on disk.`,
+        detail: `Updated ${written.join(' and ')}. Only what changed was rewritten.`,
       });
     } catch (error) {
       if (error instanceof ApiError && error.isStale) {
         // Refresh the entity tag so a second save can proceed, but keep both the
-        // form and the original baseline. Because the write is a field patch,
-        // saving again merges this user's changes on top of the other change
-        // instead of discarding either side.
+        // form and the sections. Because every write is a patch, saving again
+        // merges this user's changes on top of the other change.
         try {
           const fresh = await fetchRecipe(selected);
           setEtag(fresh.etag);
@@ -134,11 +193,12 @@ export default function App() {
           // The recipe may have been deleted; the notice below still applies.
         }
 
+        const prefix = written.length > 0 ? `${written.join(' and ')} were saved before the conflict. ` : '';
+
         setNotice({
           kind: 'warning',
           title: 'This recipe changed on disk',
-          detail:
-            'Your edits are still here. Save again to apply only the fields you changed on top of the newer version, or revert to discard your edits.',
+          detail: `${prefix}Your edits are still here. Save again to apply only what you changed on top of the newer version, or revert to discard your edits.`,
         });
       } else {
         setNotice({ kind: 'error', title: 'Save failed', detail: messageOf(error) });
@@ -178,6 +238,8 @@ export default function App() {
       setDetail(null);
       setForm(null);
       setInitial(null);
+      setSections(null);
+      setInitialSections(null);
       setEtag(null);
       await refreshList();
 
@@ -197,6 +259,7 @@ export default function App() {
       const name = await uploadImage(selected, file);
       setForm({ ...form, image: name });
 
+      // Refresh only the images list; the form and sections keep their edits.
       const fresh = await fetchRecipe(selected);
       setDetail(fresh.data);
 
@@ -207,8 +270,6 @@ export default function App() {
       });
     } catch (error) {
       if (error instanceof ApiError && error.code === 'ALREADY_EXISTS') {
-        // Uploading a name that already exists is refused; treat it as picking
-        // the existing file instead of an error.
         setForm({ ...form, image: file.name });
         setNotice({
           kind: 'warning',
@@ -353,14 +414,19 @@ export default function App() {
                 )
               )}
 
-              <section className="section">
-                <h2 className="section__title">Body</h2>
-                <p className="section__note">
-                  Read-only for now. The structured body editor for ingredients and instructions
-                  comes next; edits here would be overwritten.
-                </p>
-                <pre className="body-preview">{detail.body.trimStart() || '(empty)'}</pre>
-              </section>
+              {sections !== null && sections.length > 0 && (
+                <BodyEditor
+                  sections={sections}
+                  disabled={busy}
+                  onChange={(index, content) =>
+                    setSections(
+                      sections.map((section) =>
+                        section.index === index ? { ...section, content } : section,
+                      ),
+                    )
+                  }
+                />
+              )}
             </>
           )}
         </div>

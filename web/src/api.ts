@@ -1,4 +1,11 @@
-import type { CookbookInfo, FrontmatterView, RecipeDetail, RecipeList } from './types.ts';
+import type {
+  BodySection,
+  BodySectionContent,
+  CookbookInfo,
+  FrontmatterView,
+  RecipeDetail,
+  RecipeList,
+} from './types.ts';
 
 /**
  * Every mutating request must carry this header. A cross-site form cannot set
@@ -98,6 +105,31 @@ export function patchFrontmatter(
   etag: string | null,
 ): Promise<Envelope<PatchResult>> {
   return send<PatchResult>(`/api/recipes/${encodeURIComponent(slug)}/frontmatter`, {
+    method: 'PUT',
+    headers: {
+      'content-type': 'application/json',
+      ...(etag === null ? {} : { 'if-match': etag }),
+    },
+    body: JSON.stringify({ patch }),
+  });
+}
+
+export interface BodyPatchResult {
+  slug: string;
+  sections: BodySection[];
+  changed: boolean;
+}
+
+/**
+ * Patch body sections, keyed by section index. Only the sections included are
+ * rewritten; every other section keeps its original text.
+ */
+export function patchBody(
+  slug: string,
+  patch: Record<string, BodySectionContent>,
+  etag: string | null,
+): Promise<Envelope<BodyPatchResult>> {
+  return send<BodyPatchResult>(`/api/recipes/${encodeURIComponent(slug)}/body`, {
     method: 'PUT',
     headers: {
       'content-type': 'application/json',

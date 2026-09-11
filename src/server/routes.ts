@@ -10,10 +10,12 @@ import {
   writeInstanceConfig,
 } from '../core/instance-config.ts';
 import { readFrontmatter, type FrontmatterPatch } from '../core/frontmatter.ts';
+import { parseBody } from '../core/recipe-body.ts';
 import {
   deleteRecipe,
   inspectRecipeTree,
   listRecipeImages,
+  patchRecipeBody,
   patchRecipeFrontmatter,
   readRecipeDocument,
   recipeImagePath,
@@ -196,6 +198,9 @@ const ROUTES: Route[] = [
           body: read.body,
           frontmatter: read.view,
           frontmatterError: read.error,
+          // Sections are only meaningful once the block parses, because the
+          // body is measured from the closing delimiter.
+          sections: read.error === null ? parseBody(read.body).sections : [],
           images,
         },
         withEtag(document.etag),
@@ -244,6 +249,34 @@ const ROUTES: Route[] = [
         res,
         200,
         { slug, frontmatter: result.frontmatter, changed: result.changed },
+        withEtag(result.etag),
+      );
+    },
+  },
+  {
+    method: 'PUT',
+    pattern: /^\/api\/recipes\/([^/]+)\/body$/,
+    async handler({ req, res, paths, params }) {
+      const slug = assertValidSlug(params[0]);
+      const body = requireObjectBody(await readJson(req));
+      const patch = body.patch;
+
+      if (typeof patch !== 'object' || patch === null || Array.isArray(patch)) {
+        throw new HttpError(400, 'INVALID_BODY', 'Expected a JSON object with a "patch" object.');
+      }
+
+      const precondition = readPrecondition(req, { require: true });
+      const result = await patchRecipeBody(
+        paths,
+        slug,
+        patch as Record<string, unknown>,
+        precondition.expectedEtag,
+      );
+
+      sendJson(
+        res,
+        200,
+        { slug, sections: result.sections, changed: result.changed },
         withEtag(result.etag),
       );
     },

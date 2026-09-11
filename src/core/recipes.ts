@@ -23,10 +23,18 @@ import {
   parseFrontmatter,
   readFrontmatter,
   splitRecipeDocument,
+  splitSuffix,
   toFrontmatterView,
   type FrontmatterPatch,
   type FrontmatterView,
 } from './frontmatter.ts';
+import {
+  parseBody,
+  parseSectionContent,
+  serializeBody,
+  type BodySection,
+  type BodySectionContent,
+} from './recipe-body.ts';
 import type { ContentPaths } from './content-dir.ts';
 
 const IMAGE_EXTENSION = /\.(?:avif|gif|jpe?g|png|webp)$/i;
@@ -220,6 +228,77 @@ export async function patchRecipeFrontmatter(
   );
 
   return { slug, frontmatter, etag: written.etag, changed: true };
+}
+
+export interface PatchedBody {
+  slug: string;
+  sections: BodySection[];
+  etag: string | null;
+  /** False when the patch changed nothing, in which case the file was not rewritten. */
+  changed: boolean;
+}
+
+/**
+ * Apply a body patch while preserving the frontmatter and every section the
+ * patch does not mention.
+ *
+ * Sections are addressed by their position in the document. A section whose
+ * shape the parser could not recognise is exposed as raw Markdown and may only
+ * be edited as raw Markdown, so an edit can never silently restructure it.
+ */
+export async function patchRecipeBody(
+  paths: ContentPaths,
+  slug: string,
+  patch: Record<string, unknown>,
+  expectedEtag: string | null,
+): Promise<PatchedBody> {
+  const path = recipeDocumentPath(paths, slug);
+  const current = await readTextFileSnapshot(path);
+
+  if (!current.exists || current.text === null) {
+    throw new CmsError('NOT_FOUND', `Recipe "${slug}" has no ${RECIPE_DOCUMENT_NAME}.`);
+  }
+
+  assertUnchanged(current, expectedEtag);
+
+  const parts = splitRecipeDocument(current.text);
+  const { closer, body } = splitSuffix(parts);
+  const parsed = parseBody(body);
+
+  const updates = new Map<number, BodySectionContent>();
+
+  for (const [key, value] of Object.entries(patch)) {
+    const index = Number(key);
+
+    if (!Number.isInteger(index) || index < 0) {
+      throw new CmsError(
+        'VALIDATION_FAILED',
+        `Body patches are keyed by section index; received "${key}".`,
+      );
+    }
+
+    const section = parsed.sections[index];
+    if (section === undefined) {
+      throw new CmsError('VALIDATION_FAILED', `Recipe "${slug}" has no section ${index}.`);
+    }
+
+    updates.set(index, parseSectionContent(section, value));
+  }
+
+  const nextBody = serializeBody(parsed, updates);
+
+  if (nextBody === body) {
+    return { slug, sections: parsed.sections, etag: current.etag, changed: false };
+  }
+
+  const written = await writeTextFile(
+    paths.root,
+    path,
+    `${parts.prefix}${parts.source}${closer}${nextBody}`,
+    { expectedEtag },
+  );
+
+  return { slug, sections: parseBody(nextBody).sections, etag: written.etag, changed: true };
 }
 
 export async function writeRecipeImage(

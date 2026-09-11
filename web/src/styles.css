@@ -573,6 +573,73 @@ button {
   flex: 1;
 }
 
+/* ----------------------------------------------------------- body editor -- */
+
+.item-rows {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.35rem;
+}
+
+.item-row {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  width: 100%;
+}
+
+.item-row__marker {
+  flex: none;
+  width: 1.6rem;
+  text-align: right;
+  font-family: var(--font-nav);
+  font-size: 0.8rem;
+  font-weight: 750;
+  color: var(--muted);
+}
+
+.icon-button {
+  flex: none;
+  width: 1.9rem;
+  height: 1.9rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid var(--border);
+  border-radius: 0;
+  background: var(--paper);
+  color: inherit;
+  font-size: 0.9rem;
+  line-height: 1;
+}
+
+.icon-button:hover:not(:disabled) {
+  background: var(--yellow);
+}
+
+.icon-button:disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
+}
+
+.group {
+  margin-bottom: 0.9rem;
+  padding: 0.7rem;
+  border: 2px dashed color-mix(in srgb, var(--border) 40%, transparent);
+}
+
+.group__header {
+  display: flex;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.group__header input {
+  font-family: var(--font-display);
+  font-weight: 700;
+}
+
 @media (max-width: 900px) {
   .workspace {
     grid-template-columns: minmax(0, 1fr);
