@@ -105,7 +105,7 @@ The key is entered per dialog, not persisted in CMS settings or passed on a comm
 
 ## Requirements
 
-Node.js 22.12 or newer, and npm 9.6.5 or newer.
+Use Node.js 26 LTS (the version selected by `.nvmrc`) and npm 9.6.5 or newer. Node.js 22.12 or newer is supported.
 
 For development:
 
