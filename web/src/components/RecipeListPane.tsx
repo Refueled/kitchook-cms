@@ -1,4 +1,5 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { imageUrl } from '../api.ts';
 import type { RecipeProblem, RecipeStatus, RecipeSummary, TrashEntry } from '../types.ts';
 import { NoticeBanner, type Notice, type NoticeScope } from './NoticeBanner.tsx';
 import { TrashPanel } from './TrashPanel.tsx';
@@ -11,7 +12,7 @@ interface Props {
   busy: boolean;
   notices: Partial<Record<NoticeScope, Notice>>;
   onSelect: (slug: string) => void;
-  onCreate: (slug: string) => void;
+  onCreate: (slug: string) => Promise<boolean>;
   onRestoreTrashEntry: (name: string, to?: string) => void;
   onRemoveTrashEntry: (name: string) => void;
   onEmptyTrash: () => void;
@@ -25,169 +26,204 @@ const STATUS_FILTERS: Array<{ value: 'all' | RecipeStatus; label: string }> = [
   { value: 'archived', label: 'Archived' },
 ];
 
+/** The first recipe gets the same creation flow, right on the empty page. */
+export function NewRecipeForm({ busy, onCreate, onCancel }: Pick<Props, 'busy' | 'onCreate'> & {
+  onCancel?: () => void;
+}) {
+  const [newSlug, setNewSlug] = useState('');
+
+  async function handleCreate(event: FormEvent<HTMLFormElement>): Promise<void> {
+    event.preventDefault();
+    const slug = newSlug.trim();
+    if (busy || !slug) return;
+    // Keep the address in place after a collision or cancelled discard.
+    if (await onCreate(slug)) setNewSlug('');
+  }
+
+  return (
+    <form
+      className="field new-recipe"
+      id="new-recipe"
+      onSubmit={handleCreate}
+      onKeyDown={(event) => { if (!busy && event.key === 'Escape') onCancel?.(); }}
+    >
+      <label htmlFor="new-recipe-slug">New recipe address</label>
+      <div className="field-group">
+        <input
+          id="new-recipe-slug"
+          type="text"
+          value={newSlug}
+          placeholder="roasted-carrots"
+          autoFocus={onCancel !== undefined}
+          autoComplete="off"
+          autoCapitalize="none"
+          spellCheck={false}
+          disabled={busy}
+          aria-describedby="new-recipe-help"
+          required
+          pattern="[a-z0-9]+(-[a-z0-9]+)*"
+          title="Use lowercase letters, numbers and single dashes."
+          onChange={(event) => setNewSlug(event.target.value)}
+        />
+        <button className="button button--primary" type="submit" disabled={busy || !newSlug.trim()}>
+          {onCancel ? 'Add' : 'Create draft'}
+        </button>
+      </div>
+      <span className="field__hint" id="new-recipe-help">
+        Use lowercase letters, numbers and dashes.{onCancel && ' New recipes start as drafts.'}
+      </span>
+    </form>
+  );
+}
+
 export function RecipeListPane({
-  recipes,
-  problems,
-  trash,
-  selected,
-  busy,
-  notices,
-  onSelect,
-  onCreate,
-  onRestoreTrashEntry,
-  onRemoveTrashEntry,
-  onEmptyTrash,
-  onDismissNotice,
+  recipes, problems, trash, selected, busy, notices, onSelect, onCreate,
+  onRestoreTrashEntry, onRemoveTrashEntry, onEmptyTrash, onDismissNotice,
 }: Props) {
   const [filter, setFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | RecipeStatus>('all');
-  const [newSlug, setNewSlug] = useState('');
+  const [creating, setCreating] = useState(false);
+  const createButton = useRef<HTMLButtonElement>(null);
+  const search = useRef<HTMLInputElement>(null);
+  const current = useRef<HTMLButtonElement>(null);
 
   const needle = filter.trim().toLowerCase();
   const visible = recipes.filter((recipe) => {
     const frontmatter = recipe.frontmatter;
-    const status = frontmatter?.status ?? null;
-
-    if (statusFilter !== 'all' && status !== statusFilter) return false;
-    if (needle === '') return true;
-
-    const haystack = [
-      recipe.slug,
-      frontmatter?.title ?? '',
-      ...(frontmatter?.tags ?? []),
-      ...(frontmatter?.categories ?? []),
-    ]
-      .join(' ')
-      .toLowerCase();
-
-    return haystack.includes(needle);
+    if (statusFilter !== 'all' && frontmatter?.status !== statusFilter) return false;
+    if (!needle) return true;
+    return [recipe.slug, frontmatter?.title, ...(frontmatter?.tags ?? []), ...(frontmatter?.categories ?? [])]
+      .join(' ').toLowerCase().includes(needle);
   });
 
-  function handleCreate(event: FormEvent<HTMLFormElement>): void {
-    event.preventDefault();
-    const slug = newSlug.trim();
-    if (slug === '') return;
-    onCreate(slug);
-    setNewSlug('');
+  function resetFilters() {
+    setFilter('');
+    setStatusFilter('all');
   }
 
+  useEffect(() => {
+    setCreating(false);
+    current.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [selected]);
+
   return (
-    <div className="list-pane">
+    <aside className="list-pane" aria-label="Recipe library" id="library" tabIndex={-1}>
       <div className="list-controls">
-        <div className="field">
-          <label htmlFor="recipe-filter">Search</label>
-          <input
-            id="recipe-filter"
-            type="text"
-            value={filter}
-            placeholder="Title, slug, or tag"
-            onChange={(event) => setFilter(event.target.value)}
-          />
-        </div>
-
-        <div className="field">
-          <label htmlFor="recipe-status">Status</label>
-          <select
-            id="recipe-status"
-            value={statusFilter}
-            onChange={(event) => setStatusFilter(event.target.value as 'all' | RecipeStatus)}
-          >
-            {STATUS_FILTERS.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <form className="field" onSubmit={handleCreate}>
-          <label htmlFor="new-recipe-slug">New recipe address</label>
-          <div className="field-group">
-            <input
-              id="new-recipe-slug"
-              type="text"
-              value={newSlug}
-              placeholder="roasted-carrots"
-              onChange={(event) => setNewSlug(event.target.value)}
-            />
+        <div className="library-heading">
+          <h2>Recipes <span className="recipe-count">{recipes.length}</span></h2>
+          {recipes.length > 0 && (
             <button
-              className="field-group__action"
-              type="submit"
-              disabled={busy || newSlug.trim() === ''}
+              ref={createButton}
+              className={`button button--compact${creating ? '' : ' button--primary'}`}
+              type="button"
+              disabled={busy}
+              aria-expanded={creating}
+              aria-controls={creating ? 'new-recipe' : undefined}
+              onClick={() => setCreating(!creating)}
             >
-              Add
+              {!creating && <span className="plus" aria-hidden="true">+</span>}
+              {creating ? 'Cancel' : 'New recipe'}
             </button>
-          </div>
-          <span className="field__hint">
-            Lowercase, words separated by dashes. New recipes start as drafts.
-          </span>
-        </form>
-
-        {notices.recipes !== undefined && (
-          <NoticeBanner
-            notice={notices.recipes}
-            onDismiss={() => onDismissNotice('recipes')}
+          )}
+        </div>
+        {creating && recipes.length > 0 && (
+          <NewRecipeForm
+            busy={busy}
+            onCreate={async slug => {
+              const created = await onCreate(slug);
+              if (created) resetFilters();
+              return created;
+            }}
+            onCancel={() => { setCreating(false); createButton.current?.focus(); }}
           />
+        )}
+        {notices.recipes && recipes.length > 0 && (
+          <NoticeBanner notice={notices.recipes} onDismiss={() => onDismissNotice('recipes')} />
+        )}
+        {recipes.length > 0 && (
+          <>
+            <div className="library-search">
+              <label htmlFor="recipe-filter" className="sr-only">Search</label>
+              <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="10.5" cy="10.5" r="6.75" /><path d="m16 16 5 5" />
+              </svg>
+              <input
+                ref={search}
+                id="recipe-filter"
+                type="text"
+                autoComplete="off"
+                value={filter}
+                placeholder="Search title, address or tag"
+                onChange={(event) => setFilter(event.target.value)}
+                onKeyDown={(event) => { if (event.key === 'Escape') setFilter(''); }}
+              />
+              {filter && (
+                <button type="button" className="icon-button" aria-label="Clear search"
+                  onClick={() => { setFilter(''); search.current?.focus(); }}>×</button>
+              )}
+            </div>
+            <div className="status-filters" role="group" aria-label="Status">
+              {STATUS_FILTERS.map(({ value, label }) => (
+                <button key={value} type="button" aria-pressed={statusFilter === value}
+                  onClick={() => setStatusFilter(value)}>{label}</button>
+              ))}
+            </div>
+            <span className="sr-only" aria-live="polite">{visible.length} recipes shown</span>
+          </>
         )}
       </div>
-
       <div className="list-scroll">
         {visible.length === 0 && (
-          <p className="empty">
-            {recipes.length === 0 ? 'No recipes yet.' : 'No recipes match this filter.'}
-          </p>
+          <div className="empty">
+            <p>{recipes.length === 0 ? 'No recipes yet.' : 'No recipes match this filter.'}</p>
+            {recipes.length > 0 && (
+              <button className="button button--compact" type="button" onClick={resetFilters}>Clear filters</button>
+            )}
+          </div>
         )}
-
         {visible.map((recipe) => {
-          const frontmatter = recipe.frontmatter;
-          const broken = recipe.frontmatterError !== null || !recipe.validSlug;
-
+          const { slug, frontmatter, images } = recipe;
+          const title = frontmatter?.title || slug;
+          const image = frontmatter?.image;
+          const broken = recipe.frontmatterError !== null || !recipe.validSlug || !recipe.hasDocument;
           return (
             <button
-              key={recipe.slug}
+              key={slug}
+              ref={selected === slug ? current : null}
               type="button"
               className="recipe-item"
-              aria-current={selected === recipe.slug}
+              title={`${title} · ${slug}`}
+              aria-current={selected === slug}
               disabled={busy}
-              onClick={() => onSelect(recipe.slug)}
+              onClick={() => onSelect(slug)}
             >
-              <span className="recipe-item__top">
-                <span className="recipe-item__title">
-                  {frontmatter?.title ?? recipe.slug}
-                </span>
-                {frontmatter !== null && (
-                  <span className={`badge badge--${frontmatter.status}`}>{frontmatter.status}</span>
-                )}
-              </span>
-
-              <span className="recipe-item__slug">{recipe.slug}</span>
-
-              {frontmatter !== null && frontmatter.tags.length > 0 && (
-                <span className="recipe-item__tags">
-                  {frontmatter.tags.slice(0, 4).map((tag) => (
-                    <span className="tag" key={tag}>
-                      {tag}
+              {image && images.includes(image) ? (
+                <img loading="lazy" className="recipe-item__thumb" src={imageUrl(slug, image)} alt="" />
+              ) : (
+                <span className="recipe-item__thumb" aria-hidden="true">{title.charAt(0)}</span>
+              )}
+              <span className="recipe-item__copy">
+                <span className="recipe-item__title">{title}</span>
+                <span className="recipe-item__meta">
+                  {frontmatter && !broken && (
+                    <span className={`recipe-status recipe-status--${frontmatter.status}`}>{frontmatter.status}</span>
+                  )}
+                  {broken ? (
+                    <span className="recipe-item__broken">
+                      {!recipe.validSlug ? 'Invalid address' : recipe.hasDocument ? 'Frontmatter is invalid' : 'Missing recipe.md'}
                     </span>
-                  ))}
+                  ) : (
+                    <span className="recipe-item__slug">{slug}</span>
+                  )}
                 </span>
-              )}
-
-              {broken && (
-                <span className="recipe-item__broken">
-                  {!recipe.validSlug
-                    ? 'Directory name is not a valid slug'
-                    : recipe.hasDocument
-                      ? 'Frontmatter is invalid'
-                      : 'Missing recipe.md'}
-                </span>
-              )}
+              </span>
+              {frontmatter?.favorite && <span className="recipe-item__star" aria-label="Favorite">★</span>}
             </button>
           );
         })}
-
         {problems.length > 0 && (
-          <div className="field" style={{ marginTop: '0.5rem' }}>
-            <label>Skipped</label>
+          <div className="library-problems">
+            <strong>Skipped</strong>
             <ul className="problems">
               {problems.map((problem) => (
                 <li key={problem.path}>
@@ -198,7 +234,6 @@ export function RecipeListPane({
           </div>
         )}
       </div>
-
       <TrashPanel
         entries={trash}
         busy={busy}
@@ -209,6 +244,6 @@ export function RecipeListPane({
         onRemove={onRemoveTrashEntry}
         onEmpty={onEmptyTrash}
       />
-    </div>
+    </aside>
   );
 }

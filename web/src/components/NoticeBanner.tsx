@@ -25,11 +25,15 @@ export function NoticeBanner({ notice, onDismiss, placement = 'inline' }: Notice
       // An error is announced straight away; a confirmation can wait its turn.
       role={notice.kind === 'ok' ? 'status' : 'alert'}
     >
+      <svg className="icon notice__icon" viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="12" cy="12" r="9" />
+        <path d={notice.kind === 'ok' ? 'm8 12 3 3 5-6' : 'M12 7.5V13m0 3.5v.1'} />
+      </svg>
       <span className="notice__body">
         <span className="notice__title">{notice.title}</span>
         {notice.detail !== null && <span>{notice.detail}</span>}
       </span>
-      <button type="button" className="notice__dismiss" aria-label="Dismiss" onClick={onDismiss}>
+      <button type="button" className="icon-button notice__dismiss" aria-label="Dismiss" onClick={onDismiss}>
         ×
       </button>
     </div>

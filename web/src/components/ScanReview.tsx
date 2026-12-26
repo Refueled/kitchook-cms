@@ -1,5 +1,8 @@
 import { useId, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
-import type { ScanDraft, ScanResult } from '../scan.ts';
+import {
+  lines, metadataFields, reviewMetadata, singleLine,
+  type ScanDraft, type ScanMetadataFields, type ScanResult, type ScanSuggestions,
+} from '../scan.ts';
 import './ScanReview.css';
 
 const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -7,10 +10,6 @@ const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 function suggestSlug(title: string): string {
   return title.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
     .replace(/['’]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-}
-
-function singleLine(text: string): string {
-  return text.replace(/[\r\n]+/g, ' ').trim();
 }
 
 // The draft renderer supplies list markers. Only peel them off the scan, never
@@ -22,15 +21,12 @@ function editableLines(items: string[]): string {
     .replace(/^step\s+\d+\s*[:.)–—-]\s*/i, '')).join('\n');
 }
 
-function lines(text: string): string[] {
-  return text.split('\n').map((line) => line.trim()).filter(Boolean);
-}
-
 function SourcePages({ pages }: Pick<ScanResult, 'pages'>) {
   const id = useId();
   const [index, setIndex] = useState(0);
   const [original, setOriginal] = useState(true);
   const [zoom, setZoom] = useState(100);
+  const zoomPercent = `${zoom}%`;
   const page = pages[index];
   if (!page) return <p className="notice notice--warning">No source pages available to verify.</p>;
 
@@ -62,8 +58,8 @@ function SourcePages({ pages }: Pick<ScanResult, 'pages'>) {
             <button type="button" className="icon-button" aria-label="Zoom out"
               disabled={zoom <= 50} onClick={() => setZoom(zoom - 25)}>−</button>
             <button type="button" className="scan-review__zoom" title="Reset zoom to fit width"
-              aria-label={`Reset zoom (currently ${zoom}%)`} aria-live="polite"
-              onClick={() => setZoom(100)}>{zoom}%</button>
+              aria-label={`${zoomPercent} — Reset zoom to fit width`} aria-live="polite"
+              onClick={() => setZoom(100)}>{zoomPercent}</button>
             <button type="button" className="icon-button" aria-label="Zoom in"
               disabled={zoom >= 300} onClick={() => setZoom(zoom + 25)}>+</button>
           </div>
@@ -87,22 +83,25 @@ interface FieldProps {
   onChange: (value: string) => void;
   disabled: boolean;
   hint?: string;
+  describedBy?: string;
   error?: string;
   rows?: number;
   optional?: boolean;
+  type?: 'text' | 'url';
+  inputMode?: 'numeric';
   autoFocus?: boolean;
   autoCapitalize?: string;
   spellCheck?: boolean;
 }
 
-function Field({ label, hint, error, rows, optional, onChange, ...input }: FieldProps) {
+function Field({ label, hint, describedBy, error, rows, optional, type = 'text', onChange, ...input }: FieldProps) {
   const id = useId();
   const control = {
     ...input,
     id,
     required: !optional,
     'aria-invalid': !!error,
-    'aria-describedby': error ? `${id}-error` : hint ? `${id}-hint` : undefined,
+    'aria-describedby': error ? `${id}-error` : hint ? `${id}-hint` : describedBy,
     onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => onChange(event.target.value),
   };
   return (
@@ -111,9 +110,96 @@ function Field({ label, hint, error, rows, optional, onChange, ...input }: Field
         <label className="field__label" htmlFor={id}>{label}</label>
         {hint && <span id={`${id}-hint`} className="field__hint">{hint}</span>}
       </div>
-      {rows ? <textarea {...control} rows={rows} /> : <input {...control} type="text" />}
+      {rows ? <textarea {...control} rows={rows} /> : <input {...control} type={type} />}
       {error && <span id={`${id}-error`} className="field__error">{error}</span>}
     </div>
+  );
+}
+
+function MetadataReview({ fields, errors, suggestions, busy, onChange }: {
+  fields: ScanMetadataFields;
+  errors: Partial<Record<keyof ScanMetadataFields, string>>;
+  suggestions: ScanSuggestions | undefined;
+  busy: boolean;
+  onChange: (fields: ScanMetadataFields) => void;
+}) {
+  const id = useId();
+  function control(key: Exclude<keyof ScanMetadataFields, 'difficulty'>) {
+    return {
+      optional: true, disabled: busy, value: fields[key], error: errors[key] ?? '',
+      onChange: (value: string) => onChange({ ...fields, [key]: value }),
+    };
+  }
+
+  function listSuggestions(key: 'tags' | 'categories', label: string) {
+    const values = new Set(suggestions?.[key]?.map(singleLine).filter(Boolean));
+    const current = lines(fields[key]);
+    return Array.from(values, (value) => {
+      const included = current.includes(value);
+      return (
+        <button key={value} type="button" className="button button--compact" disabled={busy || included}
+          onClick={() => onChange({ ...fields, [key]: [fields[key].trimEnd(), value].filter(Boolean).join('\n') })}>
+          {included ? 'Included' : 'Add'} {label}: {value}
+        </button>
+      );
+    });
+  }
+  const tags = listSuggestions('tags', 'tag');
+  const categories = listSuggestions('categories', 'category');
+  const difficulty = suggestions?.difficulty;
+
+  return (
+    <fieldset className="group scan-review__group">
+      <legend className="field__label">Recipe metadata (optional)</legend>
+      <Field label="Description" hint="One line" rows={2} {...control('description')} />
+      <div className="grid grid--3">
+        <Field label="Prep minutes" inputMode="numeric" {...control('prepMinutes')} />
+        <Field label="Cook minutes" inputMode="numeric" {...control('cookMinutes')} />
+        <Field label="Total minutes" inputMode="numeric" {...control('totalMinutes')} />
+      </div>
+      <div className="grid grid--2">
+        <Field label="Cooling time" {...control('coolingTime')} />
+        <Field label="Servings" {...control('servings')} />
+        <Field label="Source name" {...control('sourceName')} />
+        <Field label="Source URL" type="url" autoCapitalize="none" spellCheck={false} {...control('sourceUrl')} />
+      </div>
+      {(tags.length > 0 || categories.length > 0 || difficulty) && (
+        <section className="scan-review__suggestions" aria-labelledby={`${id}-suggestions`}>
+          <h4 className="section__title" id={`${id}-suggestions`}>Optional suggestions</h4>
+          <p className="section__note">Suggestions aren’t added automatically. Choose any you want, then edit them below.</p>
+          <div className="scan-review__row">
+            {tags}
+            {categories}
+            {difficulty && (
+              <button type="button" className="button button--compact" disabled={busy || difficulty === fields.difficulty}
+                onClick={() => onChange({ ...fields, difficulty })}>
+                {difficulty === fields.difficulty ? 'Included' : 'Set'} difficulty: {difficulty}
+              </button>
+            )}
+          </div>
+        </section>
+      )}
+      <div className="field">
+        <label htmlFor={id}>Difficulty</label>
+        <select id={id} disabled={busy} value={fields.difficulty}
+          onChange={(event) => onChange({ ...fields, difficulty: event.target.value as ScanMetadataFields['difficulty'] })}>
+          <option value="">(not set)</option>
+          <option value="easy">Easy</option>
+          <option value="medium">Medium</option>
+          <option value="hard">Hard</option>
+        </select>
+      </div>
+      <span id={`${id}-items`} className="field__hint">Enter one item per line in each list.</span>
+      <div className="grid grid--2">
+        {([
+          ['tags', 'Tags'], ['categories', 'Categories'], ['cuisine', 'Cuisine'],
+          ['meal', 'Meal'], ['equipment', 'Equipment'], ['nutrition', 'Nutrition'],
+        ] as const).map(([key, label]) => (
+          <Field key={key} label={label} describedBy={`${id}-items`} {...control(key)}
+            rows={Math.min(6, Math.max(2, fields[key].split('\n').length))} />
+        ))}
+      </div>
+    </fieldset>
   );
 }
 
@@ -136,6 +222,7 @@ function initialFields(recipe: ScanResult['recipe']) {
     groups,
     instructions: editableLines(recipe.instructions.map((step) => step.sourceText)),
     notes: editableLines(recipe.notes),
+    metadata: metadataFields(recipe.metadata),
   };
 }
 
@@ -152,7 +239,9 @@ export function ScanReview({ result, busy, onCreate }: {
   const { title, customSlug, groups, instructions, notes } = fields;
   const slug = customSlug ?? suggestSlug(title);
   const validSlug = SLUG_PATTERN.test(slug.trim());
-  const complete = !!(title.trim() && validSlug && instructions.trim() && groups.every((g) => g.ingredients.trim()));
+  const { metadata, errors } = reviewMetadata(fields.metadata);
+  const complete = !!(title.trim() && validSlug && instructions.trim() && groups.every((g) => g.ingredients.trim()))
+    && Object.keys(errors).length === 0;
   const canCreate = !busy && verified && complete && result.pages.length > 0;
 
   function edit(changes: Partial<typeof fields>) {
@@ -176,6 +265,7 @@ export function ScanReview({ result, busy, onCreate }: {
       })),
       instructions: lines(instructions),
       notes: lines(notes),
+      ...(metadata && { metadata }),
     });
   }
 
@@ -235,6 +325,8 @@ export function ScanReview({ result, busy, onCreate }: {
           onChange={(instructions) => edit({ instructions })} />
         <Field label="Notes" hint="Optional · One note per line" optional value={notes} disabled={busy}
           rows={3} onChange={(notes) => edit({ notes })} />
+        <MetadataReview fields={fields.metadata} errors={errors} suggestions={result.recipe.suggestions}
+          busy={busy} onChange={(metadata) => edit({ metadata })} />
         <div className="scan-review__actions">
           {!complete && <span className="field__hint" role="status">Complete the highlighted fields before creating a draft.</span>}
           <label className={`toggle-option${verified ? ' toggle-option--on' : ''}`}>

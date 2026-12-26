@@ -27,7 +27,7 @@ import { CookbookSettings } from './components/CookbookSettings.tsx';
 import { BodyEditor } from './components/BodyEditor.tsx';
 import { FrontmatterEditor } from './components/FrontmatterEditor.tsx';
 import { NoticeBanner, type Notice, type NoticeScope } from './components/NoticeBanner.tsx';
-import { RecipeListPane } from './components/RecipeListPane.tsx';
+import { NewRecipeForm, RecipeListPane } from './components/RecipeListPane.tsx';
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -43,6 +43,9 @@ const EMPTY_LIST: RecipeList = { recipes: [], problems: [] };
 
 export default function App() {
   const editorPane = useRef<HTMLDivElement>(null);
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  const libraryWasOpen = useRef(false);
+  const [saving, setSaving] = useState(false);
   const [info, setInfo] = useState<CookbookInfo | null>(null);
   const [list, setList] = useState<RecipeList>(EMPTY_LIST);
   const [fatal, setFatal] = useState<string | null>(null);
@@ -87,6 +90,7 @@ export default function App() {
     setNotices((current) => {
       const next = { ...current };
       delete next.page;
+      delete next.recipes;
       delete next.identity;
       delete next.images;
       return next;
@@ -112,10 +116,12 @@ export default function App() {
   }, []);
 
   const openRecipe = useCallback(
-    async (slug: string): Promise<void> => {
+    async (slug: string, preserveScroll = false): Promise<void> => {
       // Switch identity and document together, never on a failed read.
       const { data, etag: tag } = await fetchRecipe(slug);
       setSelected(slug);
+      setLibraryOpen(false);
+      if (!preserveScroll && editorPane.current) editorPane.current.scrollTop = 0;
       clearRecipeNotices();
       applyDetail(data, tag);
     },
@@ -177,6 +183,30 @@ export default function App() {
   );
 
   const dirty = hasPendingChanges(plan);
+  const hasLibrary = list.recipes.length + list.problems.length + trash.length > 0;
+
+  // The library and editor share one viewport on small screens. Keep both
+  // mounted so filtering or browsing never resets a draft or its scroll position.
+  function browseRecipes(): void {
+    const search = document.querySelector<HTMLInputElement>('#recipe-filter');
+    if (search?.getClientRects().length) {
+      search.focus();
+      search.select();
+    } else {
+      setLibraryOpen(true);
+    }
+  }
+
+  useEffect(() => {
+    if (!hasLibrary) setLibraryOpen(false);
+    if (libraryOpen) document.getElementById('library')?.focus({ preventScroll: true });
+    else if (libraryWasOpen.current) document.getElementById('editor')?.focus({ preventScroll: true });
+    libraryWasOpen.current = libraryOpen;
+  }, [libraryOpen, hasLibrary]);
+
+  useEffect(() => {
+    if (dirty && notices.page?.kind === 'ok') dismissNotice('page');
+  }, [dirty, notices.page, dismissNotice]);
 
   useEffect(() => {
     if (!dirty) return;
@@ -199,7 +229,9 @@ export default function App() {
       await openRecipe(slug);
       if (nextRaw !== undefined) setRawMode(nextRaw);
     } catch (error) {
-      showNotice('recipes', { kind: 'error', title: `Could not open ${slug}`, detail: messageOf(error) });
+      showNotice(slug === selected && !libraryOpen ? 'page' : 'recipes', {
+        kind: 'error', title: `Could not open ${slug}`, detail: messageOf(error),
+      });
     } finally {
       setBusy(false);
     }
@@ -235,6 +267,7 @@ export default function App() {
     }
 
     setBusy(true);
+    setSaving(true);
 
     try {
       if (plan.kind === 'document') {
@@ -299,6 +332,7 @@ export default function App() {
         });
       }
     } finally {
+      setSaving(false);
       setBusy(false);
     }
   }
@@ -309,29 +343,28 @@ export default function App() {
       await refreshList();
       await openRecipe(slug);
       setRawMode(false);
-      showNotice('recipes', { kind: 'ok', title: `Imported ${slug}`, detail: 'Saved as a draft. Check the recipe before publishing.' });
+      showNotice('page', { kind: 'ok', title: `Imported ${slug}`, detail: 'Saved as a draft. Check the recipe before publishing.' });
     } catch (error) {
       // The create already succeeded. Never invite a second submission.
-      showNotice('recipes', { kind: 'warning', title: `Draft ${slug} was saved`, detail: `Reload to see it. ${messageOf(error)}` });
+      showNotice('page', { kind: 'warning', title: `Draft ${slug} was saved`, detail: `Reload to see it. ${messageOf(error)}` });
     } finally {
       setBusy(false);
     }
   }
 
-  async function create(slug: string): Promise<void> {
-    if (busy || !canDiscard()) return;
+  async function create(slug: string): Promise<boolean> {
+    if (busy || !canDiscard()) return false;
     setBusy(true);
     try {
       await createRecipe(slug, 'draft');
       await refreshList();
       await openRecipe(slug);
-      showNotice('recipes', {
-        kind: 'ok',
-        title: `Created ${slug}`,
-        detail: 'It starts as a draft with the usual sections.',
-      });
+      setRawMode(false);
+      showNotice('page', { kind: 'ok', title: `Created ${slug}`, detail: 'This draft is visible only here.' });
+      return true;
     } catch (error) {
       showNotice('recipes', { kind: 'error', title: 'Could not create recipe', detail: messageOf(error) });
+      return false;
     } finally {
       setBusy(false);
     }
@@ -353,7 +386,7 @@ export default function App() {
 
       await refreshList();
       // Loading the new slug clears the notice, so the confirmation is set after.
-      await openRecipe(data.to);
+      await openRecipe(data.to, true);
 
       showNotice('identity', {
         kind: 'ok',
@@ -387,7 +420,7 @@ export default function App() {
       showNotice('page', {
         kind: 'ok',
         title: `Moved ${data.slug} to the trash`,
-        detail: 'You can put it back from the trash below.',
+        detail: 'You can restore it from Trash in the library.',
       });
     } catch (error) {
       showNotice('page', { kind: 'error', title: 'Delete failed', detail: messageOf(error) });
@@ -546,211 +579,242 @@ export default function App() {
 
   return (
     <div className="app">
+      <a className="skip-link" href="#editor" onClick={() => setLibraryOpen(false)}>Skip to editor</a>
       <header className="app-header">
-        <span className="brand">
-          <span className="wordmark">
-            KitchooK<span className="wordmark__mark">!</span>
+        <div className="brand">
+          <span className="wordmark">KitchooK<span className="wordmark__mark">!</span></span>
+          <span className="app-header__subtitle">
+            {info?.title && info.title !== 'KitchooK!' ? info.title : 'Cookbook studio'}
           </span>
-          <span className="app-header__subtitle">Content Manager</span>
-        </span>
-
-        <span className="app-header__meta">
-          {info !== null && (
-            <>
-              <span>
-                {list.recipes.length} recipe{list.recipes.length === 1 ? '' : 's'}
-              </span>
-              <ScanImport disabled={busy} canCreate={canDiscard} onCreated={slug => void openImportedDraft(slug)} />
-              <CookbookSettings disabled={busy} onSaved={({ title }) => setInfo({ ...info, title })} />
-              <span className="path mono" title={info.contentDir}>
-                {info.contentDir}
-              </span>
-            </>
-          )}
-        </span>
+        </div>
+        {info && (
+          <div className="app-header__tools">
+            <span className="path" title={info.contentDir}>
+              <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+              </svg>
+              <bdi>{info.contentDir}</bdi>
+            </span>
+            {hasLibrary && (
+              <button type="button" className="button button--compact library-toggle"
+                aria-expanded={libraryOpen} aria-controls="library"
+                onClick={() => libraryOpen ? setLibraryOpen(false) : browseRecipes()}>
+                <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
+                  {libraryOpen ? <path d="m10 5-7 7 7 7M3 12h18" /> : <path d="M4 4v16M9 4v16M14 5l5 15" />}
+                </svg>
+                {libraryOpen ? 'Editor' : 'Library'}
+              </button>
+            )}
+            <ScanImport disabled={busy} canCreate={canDiscard} onCreated={slug => void openImportedDraft(slug)} />
+            <CookbookSettings disabled={busy} onSaved={({ title }) => setInfo({ ...info, title })} />
+          </div>
+        )}
       </header>
 
-      <div className="workspace">
-        <RecipeListPane
-          recipes={list.recipes}
-          problems={list.problems}
-          trash={trash}
-          selected={selected}
-          busy={busy}
-          notices={notices}
-          onSelect={(slug) => void loadEditor(slug)}
-          onCreate={(slug) => void create(slug)}
-          onRestoreTrashEntry={(name, to) => void restoreTrashed(name, to)}
-          onRemoveTrashEntry={(name) => void removeTrashed(name)}
-          onEmptyTrash={() => void emptyAllTrash()}
-          onDismissNotice={dismissNotice}
-        />
+      <div className="workspace" data-library-open={libraryOpen && hasLibrary}>
+        {hasLibrary && (
+          <RecipeListPane
+            recipes={list.recipes}
+            problems={list.problems}
+            trash={trash}
+            selected={selected}
+            busy={busy}
+            notices={notices}
+            onSelect={slug => {
+              if (libraryOpen && slug === selected) setLibraryOpen(false);
+              else void loadEditor(slug);
+            }}
+            onCreate={create}
+            onRestoreTrashEntry={(name, to) => void restoreTrashed(name, to)}
+            onRemoveTrashEntry={(name) => void removeTrashed(name)}
+            onEmptyTrash={() => void emptyAllTrash()}
+            onDismissNotice={dismissNotice}
+          />
+        )}
 
-        <div className="editor-pane" ref={editorPane} inert={busy} aria-busy={busy}>
-          {fatal !== null && (
-            <div className="empty">
-              <p>
-                The content manager API is not reachable. Start it with
-                <span className="mono"> kitchook-cms serve</span>.
-              </p>
-              <p className="mono">{fatal}</p>
-            </div>
-          )}
-
-          {fatal === null && selected === null && (
-            <div className="empty">Select a recipe to edit its details.</div>
-          )}
-
+        <main className="editing-area" id="editor" tabIndex={-1} inert={busy} aria-busy={busy}>
           {selected !== null && detail !== null && (
-            <>
-              <div className="editor-header">
-                <div>
-                  <h1>{form?.title ?? detail.slug}</h1>
-                  <span className="editor-header__slug">{detail.slug}</span>
-                </div>
-
-                <div className="editor-actions">
-                  {dirty && <span className="badge badge--draft">Unsaved</span>}
-
-                  {!effectiveRawMode && (
-                    <div className="mode-toggle" role="group" aria-label="Edit history">
-                      <button type="button" className="mode-toggle__option" disabled={busy || !history.past.length}
-                        onClick={() => dispatch({ type: 'undo' })}>Undo</button>
-                      <button type="button" className="mode-toggle__option" disabled={busy || !history.future.length}
-                        onClick={() => dispatch({ type: 'redo' })}>Redo</button>
-                    </div>
-                  )}
-
-                  <div className="mode-toggle" role="group" aria-label="Editing mode">
-                    <button
-                      type="button"
-                      className="mode-toggle__option"
-                      aria-pressed={!effectiveRawMode}
-                      disabled={busy || frontmatterBroken}
-                      title={
-                        frontmatterBroken
-                          ? 'These details cannot be read, so there is nothing to fill in yet'
-                          : 'Fill in the details with the form'
-                      }
-                      onClick={() => switchMode(false)}
-                    >
-                      Form
-                    </button>
-                    <button
-                      type="button"
-                      className="mode-toggle__option"
-                      aria-pressed={effectiveRawMode}
-                      disabled={busy}
-                      title="Edit the whole file as plain text"
-                      onClick={() => switchMode(true)}
-                    >
-                      Plain text
-                    </button>
-                  </div>
-
-                  <button
-                    type="button"
-                    className="button"
-                    disabled={busy}
-                    onClick={() => void loadEditor(selected)}
-                  >
-                    Revert
-                  </button>
-                  <button
-                    type="button"
-                    className="button"
-                    disabled={busy || etag === null}
-                    onClick={() => void remove()}
-                  >
-                    Delete
-                  </button>
-                  <button
-                    type="button"
-                    className="button button--primary"
-                    disabled={busy || !dirty}
-                    onClick={() => void save()}
-                  >
-                    Save
-                  </button>
-                </div>
+            <div className="editor-header">
+              <div className="mode-toggle" role="group" aria-label="Editing mode">
+                <button type="button" className="mode-toggle__option" aria-pressed={!effectiveRawMode}
+                  disabled={busy || frontmatterBroken}
+                  title={frontmatterBroken ? 'Repair this file to use the form' : 'Edit recipe details and sections'}
+                  onClick={() => switchMode(false)}>Form</button>
+                <button type="button" className="mode-toggle__option" aria-pressed={effectiveRawMode}
+                  disabled={busy} title="Edit the whole file as plain text"
+                  onClick={() => switchMode(true)}>Plain text</button>
               </div>
-
-              {notices.page !== undefined && (
-                <NoticeBanner
-                  notice={notices.page}
-                  placement="page"
-                  onDismiss={() => dismissNotice('page')}
-                />
-              )}
-
-              {effectiveRawMode ? (
-                <section className="section">
-                  <h2 className="section__title">
-                    {frontmatterBroken ? 'These recipe details need fixing' : 'Editing as text'}
-                    {frontmatterBroken && <span className="badge badge--problem">Invalid</span>}
-                  </h2>
-
-                  {frontmatterBroken && <p className="section__note">{detail.frontmatterError}</p>}
-
-                  <p className="section__note">
-                    {frontmatterBroken
-                      ? 'Fix it and save. The whole file is shown, so a missing or broken separator can be repaired here too.'
-                      : 'The whole file as plain text. The form controls are bypassed, and the file is saved exactly as written here.'}{' '}
-                    Nothing is saved unless the result is valid.
-                  </p>
-
-                  <div className="field">
-                    <label htmlFor="raw-document">Recipe file</label>
-                    <textarea
-                      id="raw-document"
-                      className="repair-editor"
-                      rows={22}
-                      spellCheck={false}
-                      value={repairText ?? detail.text}
-                      disabled={busy}
-                      onChange={(event) => setRepairText(event.target.value)}
-                    />
-                  </div>
-                </section>
-              ) : (
+              {!effectiveRawMode && (
                 <>
-                  {form !== null && (
-                    <FrontmatterEditor
-                      slug={detail.slug}
-                      form={form}
-                      images={detail.images}
-                      disabled={busy}
-                      canRename={!dirty}
-                      errors={fieldErrors}
-                      notices={notices}
-                      onDismissNotice={dismissNotice}
-                      imageUrlFor={(name) => imageUrl(detail.slug, name)}
-                      onChange={(form) => edit({ form })}
-                      onUpload={(file) => void upload(file)}
-                      onRename={(to) => void rename(to)}
-                      onDeleteImage={(name) => void removeImage(name)}
-                    />
-                  )}
-
-                  {sections !== null && sections.length > 0 && (
-                    <BodyEditor
-                      sections={sections}
-                      disabled={busy}
-                      onChange={(index, content) =>
-                        edit({
-                          sections: sections.map((section) =>
-                            section.index === index ? { ...section, content } : section,
-                          ),
-                        })
-                      }
-                    />
-                  )}
+                  <div className="edit-history" role="group" aria-label="Edit history">
+                    <button type="button" className="icon-button" aria-label="Undo" title="Undo"
+                      disabled={busy || !history.past.length} onClick={() => dispatch({ type: 'undo' })}>
+                      <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M9 5 4 10l5 5M4 10h10a6 6 0 0 1 6 6v3" />
+                      </svg>
+                    </button>
+                    <button type="button" className="icon-button" aria-label="Redo" title="Redo"
+                      disabled={busy || !history.future.length} onClick={() => dispatch({ type: 'redo' })}>
+                      <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="m15 5 5 5-5 5m5-5H10a6 6 0 0 0-6 6v3" />
+                      </svg>
+                    </button>
+                  </div>
+                  <label className="section-picker" title="Jump to section">
+                    <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M8 6h13M8 12h13M8 18h13M3 6h.5M3 12h.5M3 18h.5" />
+                    </svg>
+                    <span>Jump to</span>
+                    <select aria-label="Jump to section" value="" onChange={event => {
+                      const section = document.getElementById(event.target.value);
+                      section?.focus({ preventScroll: true });
+                      section?.scrollIntoView({ behavior: scrollBehaviour(), block: 'start' });
+                    }}>
+                      <option value="" disabled>Jump to section</option>
+                      <option value="recipe-details">Recipe details</option>
+                      {sections?.map(section => (
+                        <option key={section.index} value={`section-${section.index}`}>{section.heading}</option>
+                      ))}
+                      <option value="publishing">Publishing</option>
+                      <option value="images">Images</option>
+                      <option value="tags">Tags and cuisine</option>
+                      <option value="source">Source and dates</option>
+                      <option value="address">Address</option>
+                    </select>
+                  </label>
                 </>
               )}
-            </>
+              <div className="save-actions">
+                <span className="save-state" aria-live="polite">
+                  {dirty && <span className="unsaved" title="Unsaved changes"><span>Unsaved</span></span>}
+                </span>
+                <button type="button" className="button button--quiet revert-button" disabled={busy}
+                  aria-label="Revert" title="Revert to the saved file" onClick={() => void loadEditor(selected)}>
+                  <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M3.5 4v6H10M4 10a8.5 8.5 0 1 1 .8 6" />
+                  </svg>
+                  <span>Revert</span>
+                </button>
+                <button type="button" className="button button--primary save-button"
+                  disabled={busy || !dirty} onClick={() => void save()}>
+                  {saving ? 'Saving…' : 'Save'}
+                </button>
+              </div>
+            </div>
           )}
-        </div>
+          {notices.page && (
+            <NoticeBanner notice={notices.page} placement="page" onDismiss={() => dismissNotice('page')} />
+          )}
+          <div className="editor-pane" ref={editorPane}>
+            {fatal !== null && (
+              <div className="welcome" role="alert">
+                <h1>Can’t open your cookbook</h1>
+                <p>Start the local manager with <code>kitchook-cms serve</code>, then try again.</p>
+                <p className="mono">{fatal}</p>
+                <button type="button" className="button" onClick={() => window.location.reload()}>Try again</button>
+              </div>
+            )}
+            {fatal === null && info === null && <p className="empty" role="status">Opening your cookbook…</p>}
+            {fatal === null && info !== null && selected === null && (
+              <div className="welcome">
+                <CookbookIllustration />
+                {list.recipes.length === 0 ? (
+                  <>
+                    <h1>Start your cookbook</h1>
+                    <p>Choose a short address for your first recipe. It stays a draft until you make it active.</p>
+                    {notices.recipes && (
+                      <NoticeBanner notice={notices.recipes} onDismiss={() => dismissNotice('recipes')} />
+                    )}
+                    <NewRecipeForm busy={busy} onCreate={create} />
+                  </>
+                ) : (
+                  <>
+                    <h1>Choose a recipe</h1>
+                    <p>Open a recipe from your library or start a new draft.</p>
+                    <button type="button" className="button button--primary" onClick={browseRecipes}>Browse recipes</button>
+                  </>
+                )}
+              </div>
+            )}
+
+            {selected !== null && detail !== null && (
+              <div className="editor-document" key={selected}>
+                {effectiveRawMode ? (
+                  <section className="panel section raw-document">
+                    <h1>{form?.title || detail.slug}</h1>
+                    {frontmatterBroken ? (
+                      <div className="notice notice--warning">
+                        <span className="notice__body">
+                          <strong>These recipe details need fixing</strong>
+                          <span>{detail.frontmatterError}</span>
+                          <span>Repair the file and save to use the form again.</span>
+                        </span>
+                      </div>
+                    ) : (
+                      <p className="section__note">Edit the entire Markdown file, including frontmatter. Only valid files can be saved.</p>
+                    )}
+                    <div className="field">
+                      <label htmlFor="raw-document">Recipe file</label>
+                      <textarea id="raw-document" className="repair-editor" rows={22} spellCheck={false}
+                        value={repairText ?? detail.text} disabled={busy}
+                        onChange={(event) => setRepairText(event.target.value)} />
+                    </div>
+                  </section>
+                ) : form !== null && (
+                  <FrontmatterEditor
+                    slug={detail.slug}
+                    form={form}
+                    images={detail.images}
+                    disabled={busy}
+                    canRename={!dirty}
+                    errors={fieldErrors}
+                    notices={notices}
+                    onDismissNotice={dismissNotice}
+                    imageUrlFor={(name) => imageUrl(detail.slug, name)}
+                    onChange={(form) => edit({ form })}
+                    onUpload={(file) => void upload(file)}
+                    onRename={(to) => void rename(to)}
+                    onDeleteImage={(name) => void removeImage(name)}
+                  >
+                    {sections && (
+                      <BodyEditor
+                        sections={sections}
+                        disabled={busy}
+                        onChange={(index, content) => edit({
+                          sections: sections.map((section) => section.index === index ? { ...section, content } : section),
+                        })}
+                      />
+                    )}
+                  </FrontmatterEditor>
+                )}
+                <footer className="file-footer">
+                  <span className="mono">{detail.slug}/recipe.md</span>
+                  <button type="button" className="button button--quiet button--danger"
+                    disabled={busy || etag === null} title="Move this recipe to Trash" onClick={() => void remove()}>
+                    <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7" />
+                    </svg>
+                    Delete
+                  </button>
+                </footer>
+              </div>
+            )}
+          </div>
+        </main>
       </div>
     </div>
+  );
+}
+
+function CookbookIllustration() {
+  return (
+    <svg className="cookbook-illustration" viewBox="0 0 160 104" aria-hidden="true" fill="none"
+      stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M12 27q32-10 68 4 35-14 68-4v61q-32-9-68 3-36-12-68-3Z" fill="var(--sage)" />
+      <path d="M18 18q35-8 62 10 26-18 62-10v62q-35-9-62 8-28-17-62-8Z" fill="var(--surface)" />
+      <path d="M80 28v60M30 36q18-3 37 5M30 47q18-3 37 5M30 58q12-2 25 2" />
+      <path d="M34 79V67l12 1v23l-6-5-6 3Z" fill="var(--apricot)" />
+      <path d="M96 69q18-14 21-28m-12 18q-15-5-8-21 11 7 8 21Zm9-10q-5-16 10-22 5 12-10 22Zm-7 9q12-12 22-5-7 12-22 5Z" fill="var(--sage)" />
+    </svg>
   );
 }

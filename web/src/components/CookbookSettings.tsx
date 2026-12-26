@@ -54,6 +54,7 @@ export function CookbookSettings({ disabled, onSaved }: Props) {
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
+  const body = useRef<HTMLDivElement>(null);
   const load = useRef<AbortController | null>(null);
   const [editor, setEditor] = useState<Editor | null>(null);
   const [pending, setPending] = useState<'load' | 'save' | null>(null);
@@ -67,6 +68,10 @@ export function CookbookSettings({ disabled, onSaved }: Props) {
     (editor.draft.canonicalOrigin ?? '') !== (editor.initial.canonicalOrigin ?? '')
   );
   const locked = editor !== null && (editor.stale || !editor.etag);
+
+  useEffect(() => {
+    if ((notice || locked) && body.current) body.current.scrollTop = 0;
+  }, [notice, locked]);
 
   useEffect(() => {
     if (!dirty) return;
@@ -166,7 +171,10 @@ export function CookbookSettings({ disabled, onSaved }: Props) {
     };
     return (
       <div className={invalid ? 'field field--invalid' : 'field'}>
-        <label htmlFor={fieldId}>{label}</label>
+        <div className="cookbook-settings__label">
+          <label className="field__label" htmlFor={fieldId}>{label}</label>
+          {!props.required && <span className="field__hint">Optional</span>}
+        </div>
         {name === 'description' ? (
           <textarea {...props} rows={3} />
         ) : name === 'canonicalOrigin' ? (
@@ -202,13 +210,18 @@ export function CookbookSettings({ disabled, onSaved }: Props) {
           void reload();
         }}
       >
+        <svg aria-hidden="true" className="icon" viewBox="0 0 24 24">
+          <path d="M3 7h3m5 0h10M3 17h10m5 0h3" />
+          <circle cx="8.5" cy="7" r="2.5" />
+          <circle cx="15.5" cy="17" r="2.5" />
+        </svg>
         Settings
       </button>
       {createPortal(
         <dialog
           ref={dialog}
           id={id}
-          className="cookbook-settings"
+          className="cookbook-settings panel"
           aria-labelledby={`${id}-heading`}
           aria-modal="true"
           onCancel={(event) => {
@@ -216,35 +229,40 @@ export function CookbookSettings({ disabled, onSaved }: Props) {
             close();
           }}
         >
-          <form className="grid" noValidate onSubmit={save}>
-            <div className="cookbook-settings__heading">
-              <h2 id={`${id}-heading`} className="section__title">Cookbook settings</h2>
-              {dirty && <span className="badge badge--draft">Unsaved</span>}
+          <div className="cookbook-settings__heading">
+            <h2 className="section__title" id={`${id}-heading`}>Cookbook settings</h2>
+            <button type="button" className="button button--compact" disabled={pending === 'save'} onClick={close}>
+              Close
+            </button>
+          </div>
+          <form noValidate onSubmit={save}>
+            <div className="cookbook-settings__body" ref={body}>
+              {pending === 'load' && <span role="status">Loading settings…</span>}
+              {notice && <NoticeBanner notice={notice} onDismiss={() => setNotice(null)} />}
+              {locked && (
+                <div className="notice notice--warning" role="alert">
+                  {editor.stale
+                    ? 'These settings changed somewhere else. Nothing was overwritten. Copy your edits, then reload the latest settings.'
+                    : 'The server did not return a version (ETag). Reload the settings before editing.'}
+                </div>
+              )}
+              {field('title', 'Title')}
+              {field('description', 'Description')}
+              {field(
+                'canonicalOrigin',
+                'Canonical origin',
+                'Enter the public address of your cookbook without a path.',
+              )}
             </div>
-            {pending === 'load' && <span role="status">Loading settings…</span>}
-            {field('title', 'Title')}
-            {field('description', 'Description')}
-            {field(
-              'canonicalOrigin',
-              'Canonical origin',
-              'Optional. The public address of your cookbook, without a path.',
-            )}
-            {locked && (
-              <div className="notice notice--warning" role="alert">
-                {editor.stale
-                  ? 'These settings changed somewhere else. Nothing was overwritten. Copy your edits, then reload the latest settings.'
-                  : 'The server did not return a version (ETag). Reload the settings before editing.'}
-              </div>
-            )}
-            {notice && <NoticeBanner notice={notice} onDismiss={() => setNotice(null)} />}
             <div className="cookbook-settings__actions">
               <button type="button" className="button" disabled={busy} onClick={() => void reload()}>
+                <svg aria-hidden="true" className="icon" viewBox="0 0 24 24">
+                  <path d="M4 4v6h6M4 10a8 8 0 1 1 1.7 7" />
+                </svg>
                 Reload
               </button>
-              <button type="button" className="button" disabled={pending === 'save'} onClick={close}>
-                Close
-              </button>
-              <button type="submit" className="button button--primary" disabled={busy || locked || !dirty}>
+              {dirty && !busy && <span className="unsaved">Unsaved</span>}
+              <button type="submit" className="button button--primary save-button" disabled={busy || locked || !dirty}>
                 {pending === 'save' ? 'Saving…' : 'Save'}
               </button>
             </div>

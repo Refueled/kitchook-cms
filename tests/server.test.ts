@@ -3,6 +3,8 @@ import test, { type TestContext } from 'node:test';
 import { request as httpRequest } from 'node:http';
 import { readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { parse } from 'yaml';
+import { splitRecipeDocument } from '../src/core/frontmatter.ts';
 import { startServer, type RunningServer } from '../src/server/server.ts';
 import { createContentDirectory, type ContentFixture, type FixtureOptions } from './fixtures.ts';
 
@@ -67,6 +69,79 @@ test('reviewed scan creates a new draft, never overwrites and treats provider ma
   const duplicate = await json(server, path, 'POST', { ...scanDraft, title: 'Different' });
   assert.equal(duplicate.status, 409);
   assert.equal(await readFile(recipeFile(fixture, scanDraft.slug), 'utf8'), document);
+});
+
+test('reviewed metadata round-trips as draft YAML and separate literal Markdown sections', async (t) => {
+  const { server, fixture } = await withServer(t);
+  const metadata = {
+    description: 'Soup: "hot" # status: active', tags: ['true', '2026-03-01', '*alias'],
+    categories: ['[Soup, stock]'], cuisine: ['French'], meal: ['Lunch', 'Dinner'],
+    prepMinutes: 0, cookMinutes: 15, totalMinutes: 25, servings: '04', difficulty: 'easy',
+    sourceName: 'Book: "Soups" #2', sourceUrl: 'https://example.org/@chef?p=1&lang=fr#soup',
+    equipment: ['<Pot>', '[Spoon](file:///private)'], coolingTime: '10 *minutes*',
+    nutrition: ['Protein: 4 g', 'Salt & sugar: <1 g'],
+  };
+  const response = await json(server, '/api/ingest/draft', 'POST', { ...scanDraft, notes: ['Keep cold.'], metadata });
+  assert.equal(response.status, 201);
+  const { source, body } = splitRecipeDocument(await readFile(recipeFile(fixture, scanDraft.slug), 'utf8'));
+  assert.deepEqual(parse(source), {
+    title: scanDraft.title, status: 'draft', description: metadata.description,
+    tags: metadata.tags, categories: metadata.categories, cuisine: metadata.cuisine, meal: metadata.meal,
+    prep_minutes: 0, cook_minutes: 15, total_minutes: 25, servings: '04', difficulty: 'easy',
+    source: { name: metadata.sourceName, url: metadata.sourceUrl },
+  });
+  assert.equal(body, [
+    '', '## Equipment', '', '- \\<Pot\\>', '- \\[Spoon\\](file:///private)',
+    '', '## Ingredients', '', '### Stock', '', '- 1 cup water', '- 1/2 onion', '', '### Finish', '', '- Salt',
+    '', '## Instructions', '', '1. Simmer.', '2. Serve.',
+    '', '## Notes', '', '- Keep cold.', '- Cooling time: 10 \\*minutes\\*',
+    '', '## Nutrition', '', '- Protein: 4 g', '- Salt \\& sugar: \\<1 g', '',
+  ].join('\n'));
+});
+
+test('reviewed scans omit blank fields, allow partial sources and add Notes for cooling alone', async (t) => {
+  const { server, fixture } = await withServer(t);
+  const empty = { description: ' ', tags: [''], categories: [], equipment: [' '], nutrition: [], servings: '' };
+  for (const [slug, fields, expected] of [
+    ['no-source', { sourceName: '', sourceUrl: ' ' }, {}],
+    ['book', { sourceName: ' Book ', sourceUrl: '' }, { source: { name: 'Book' } }],
+    ['website', { sourceUrl: 'http://example.org' }, { source: { url: 'http://example.org' } }],
+  ] as const) {
+    const metadata = { ...empty, ...fields, coolingTime: slug === 'book' ? '1 hour' : ' ' };
+    const response = await json(server, '/api/ingest/draft', 'POST', { ...scanDraft, slug, notes: [], metadata });
+    assert.equal(response.status, 201);
+    const { source, body } = splitRecipeDocument(await readFile(recipeFile(fixture, slug), 'utf8'));
+    assert.deepEqual(parse(source), { title: scanDraft.title, status: 'draft', ...expected });
+    assert.doesNotMatch(body, /^## (Equipment|Nutrition)$/m);
+    if (slug === 'book') assert.match(body, /## Notes\n\n- Cooling time: 1 hour\n$/);
+    else assert.doesNotMatch(body, /## Notes/);
+  }
+});
+
+test('drafts reject suggestions, non-contract metadata and unsafe sources before writing', async (t) => {
+  const { server, fixture } = await withServer(t);
+  for (const changes of [
+    { suggestions: { tags: ['unreviewed'] } }, { metadata: { suggestions: {} } },
+    { metadata: null }, { metadata: [] }, { metadata: { status: 'active' } }, { metadata: { image: 'x.jpg' } },
+    { metadata: { prepMinutes: null } }, { metadata: { servings: null } }, { metadata: { difficulty: null } },
+    { metadata: { prep_minutes: 5 } }, { metadata: { prepMinutes: -1 } }, { metadata: { cookMinutes: 1.5 } },
+    { metadata: { totalMinutes: '10' } }, { metadata: { servings: 4 } }, { metadata: { difficulty: 'expert' } },
+    { metadata: { cuisine: 'French' } }, { metadata: { meal: [null] } }, { metadata: { equipment: ['Pan\n## Notes'] } },
+    { metadata: { description: 'x\n---\nstatus: active' } }, { metadata: { coolingTime: '1\u2028hour' } },
+    { metadata: { nutrition: ['Protein\u202e5g'] } }, { metadata: { sourceName: 'x'.repeat(4097) } },
+    ...[
+      'javascript:alert(1)', 'file:///private', '//example.com', 'https:missing-slashes', 'http://',
+      'https://user@example.com', 'https://:private-password@example.com', 'http://@example.com',
+      'https://example.com\\@other.example', 'https://example.com/has spaces',
+    ].map(sourceUrl => ({ metadata: { sourceUrl } })),
+  ]) {
+    const response = await json(server, '/api/ingest/draft', 'POST', { ...scanDraft, ...changes });
+    assert.equal(response.status, 422, JSON.stringify(changes));
+    const error = await errorOf(response);
+    assert.equal(error.code, 'INVALID_DRAFT');
+    assert.doesNotMatch(error.message, /private-password/);
+  }
+  assert.deepEqual(await readdir(fixture.recipesDir), []);
 });
 
 test('scan draft creation requires review and rejects unsafe values before touching disk', async (t) => {

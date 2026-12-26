@@ -29,7 +29,7 @@ function button(name: string | RegExp) {
 }
 
 function field(name: string) {
-  return screen.getByLabelText(name) as HTMLInputElement | HTMLTextAreaElement;
+  return screen.getByLabelText(name) as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
 }
 
 function change(control: HTMLElement, value: string) {
@@ -85,12 +85,14 @@ describe('ScanReview', () => {
     const minus = button('Zoom out');
     fireEvent.click(plus);
     expect(image.style.width).toBe('125%');
+    expect(button(/^125% .*reset zoom/i).textContent).toBe('125%');
     for (let i = 0; i < 10; i++) fireEvent.click(plus);
     expect(plus.disabled).toBe(true);
     for (let i = 0; i < 12; i++) fireEvent.click(minus);
     expect(minus.disabled).toBe(true);
     fireEvent.click(button(/reset zoom/i));
     expect(image.style.width).toBe('100%');
+    expect(button(/^100% .*reset zoom/i).textContent).toBe('100%');
   });
 
   test('requires verification and strips imported list markers without stripping quantities', () => {
@@ -143,6 +145,161 @@ describe('ScanReview', () => {
       instructions: ['Stir well.', '1. Keep this marker.'],
       notes: ['Optional: berries.', 'Serve warm.'],
     });
+  });
+
+  test('reviews all metadata, keeps zero minutes and treats each list line as a single item', () => {
+    const result = scan();
+    result.recipe.metadata = {
+      description: 'Baked custard', tags: ['make ahead', 'sweet'], categories: ['Dessert'],
+      cuisine: ['French'], meal: ['Dinner'], prepMinutes: 0, cookMinutes: 45, totalMinutes: 90,
+      servings: '4', difficulty: 'medium', sourceName: 'Recipe box', sourceUrl: 'https://example.org/recipes',
+      equipment: ['Oven', '4 small\nramekins'], nutrition: ['200 kcal', 'Protein: 6 g'], coolingTime: '45 minutes',
+    };
+    const { onCreate, verify } = review(result);
+    const details = within(screen.getByRole('group', { name: /recipe metadata/i }));
+    expect(details.getByRole('combobox', { name: 'Difficulty' })).toHaveProperty('value', 'medium');
+    expect(field('Description').value).toBe('Baked custard');
+    expect(field('Prep minutes').value).toBe('0');
+    expect(field('Cook minutes').value).toBe('45');
+    expect(field('Tags').value).toBe('make ahead\nsweet');
+    expect(field('Equipment').value).toBe('Oven\n4 small ramekins');
+    for (const label of ['Tags', 'Categories', 'Cuisine', 'Meal', 'Equipment', 'Nutrition']) {
+      const list = field(label);
+      expect(list.required).toBe(false);
+      expect(document.getElementById(list.getAttribute('aria-describedby')!)?.textContent).toMatch(/one item per line/i);
+    }
+    fireEvent.click(verify);
+    change(field('Description'), '  Vanilla custard  ');
+    expect(verify.checked).toBe(false);
+    change(field('Tags'), '  baked\n\n vanilla, cream  ');
+    change(field('Categories'), 'Dessert\n Custards');
+    change(field('Meal'), 'Lunch\r\nDinner');
+    change(field('Cook minutes'), ' 030 ');
+    change(field('Total minutes'), '60');
+    change(field('Servings'), ' Makes 4 ');
+    change(field('Difficulty'), 'easy');
+    change(field('Source name'), ' Recipe book ');
+    change(field('Source URL'), 'https://example.org/@cook?dish=cr%C3%A8me');
+    change(field('Nutrition'), '  210 kcal \nProtein: 6 g\n  ');
+    change(field('Cooling time'), ' Half an hour ');
+    fireEvent.click(verify);
+    fireEvent.click(button('Create draft'));
+    expect(onCreate.mock.calls[0]?.[0].metadata).toEqual({
+      description: 'Vanilla custard', tags: ['baked', 'vanilla, cream'], categories: ['Dessert', 'Custards'],
+      cuisine: ['French'], meal: ['Lunch', 'Dinner'], prepMinutes: 0, cookMinutes: 30, totalMinutes: 60,
+      servings: 'Makes 4', difficulty: 'easy', sourceName: 'Recipe book', sourceUrl: 'https://example.org/@cook?dish=cr%C3%A8me',
+      equipment: ['Oven', '4 small ramekins'], nutrition: ['210 kcal', 'Protein: 6 g'], coolingTime: 'Half an hour',
+    });
+  });
+
+  test('clearing the last metadata fields leaves the old draft shape, even with suggestions', () => {
+    const result = scan();
+    result.recipe.metadata = { servings: '4', difficulty: 'easy', totalMinutes: 25, tags: ['custard'], meal: [] };
+    result.recipe.suggestions = { tags: ['sweet'], categories: ['Dessert'], difficulty: 'hard' };
+    const { onCreate, verify } = review(result);
+    expect(field('Tags').value).toBe('custard');
+    expect(field('Categories').value).toBe('');
+    expect(field('Difficulty').value).toBe('easy');
+    change(field('Tags'), ' \n \n');
+    change(field('Servings'), '  ');
+    change(field('Total minutes'), '');
+    change(field('Difficulty'), '');
+    fireEvent.click(verify);
+    fireEvent.click(button('Create draft'));
+    expect(onCreate).toHaveBeenCalledTimes(1);
+    expect(onCreate.mock.calls[0]?.[0]).not.toHaveProperty('metadata');
+    expect(onCreate.mock.calls[0]?.[0]).not.toHaveProperty('suggestions');
+  });
+
+  test('suggestions require individual acceptance, preserve edits and can be changed or removed', () => {
+    const result = scan();
+    result.recipe.suggestions = { tags: ['sweet', ' sweet ', 'quick'], categories: ['Dessert'], difficulty: 'hard' };
+    const { onCreate, verify, setBusy } = review(result);
+    const suggestions = within(screen.getByRole('region', { name: 'Optional suggestions' }));
+    expect(suggestions.getByText(/not added automatically|aren’t added automatically/i)).toBeDefined();
+    expect(field('Tags').value).toBe('');
+    expect(field('Difficulty').value).toBe('');
+    change(field('Tags'), 'family recipe');
+    change(field('Difficulty'), 'medium');
+    fireEvent.click(verify);
+    setBusy(true);
+    expect(field('Difficulty').disabled).toBe(true);
+    for (const control of suggestions.getAllByRole('button')) expect(control).toHaveProperty('disabled', true);
+    setBusy(false);
+    fireEvent.click(button('Add tag: sweet'));
+    expect(verify.checked).toBe(false);
+    expect(field('Tags').value).toBe('family recipe\nsweet');
+    expect(button('Included tag: sweet').disabled).toBe(true);
+    fireEvent.click(button('Add category: Dessert'));
+    expect(field('Categories').value).toBe('Dessert');
+    fireEvent.click(button('Set difficulty: hard'));
+    expect(field('Difficulty').value).toBe('hard');
+    expect(onCreate).not.toHaveBeenCalled();
+    change(field('Categories'), '');
+    expect(button('Add category: Dessert').disabled).toBe(false);
+    fireEvent.click(verify);
+    fireEvent.click(button('Create draft'));
+    expect(onCreate.mock.calls[0]?.[0].metadata).toEqual({ tags: ['family recipe', 'sweet'], difficulty: 'hard' });
+    expect(onCreate.mock.calls[0]?.[0]).not.toHaveProperty('suggestions');
+  });
+
+  test('limits each metadata value to 4096 characters, not a whole list textarea', () => {
+    const { onCreate, verify } = review();
+    const item = 'a'.repeat(4096);
+    const url = 'https://example.org/'.padEnd(4096, 'x');
+    change(field('Description'), `${item}x`);
+    change(field('Equipment'), `Bowl\n${item}x`);
+    change(field('Source URL'), `${url}x`);
+    for (const label of ['Description', 'Equipment', 'Source URL']) {
+      const input = field(label);
+      expect(input.getAttribute('aria-invalid')).toBe('true');
+      expect(document.getElementById(input.getAttribute('aria-describedby')!)?.textContent).toMatch(/4,096 characters/);
+    }
+    fireEvent.click(verify);
+    expect(button('Create draft').disabled).toBe(true);
+    fireEvent.submit(screen.getByRole('form'));
+    expect(onCreate).not.toHaveBeenCalled();
+
+    change(field('Description'), item);
+    change(field('Equipment'), `Bowl\n${item}`);
+    change(field('Source URL'), url);
+    fireEvent.click(verify);
+    fireEvent.click(button('Create draft'));
+    expect(onCreate.mock.calls[0]?.[0].metadata).toEqual({ description: item, equipment: ['Bowl', item], sourceUrl: url });
+  });
+
+  test('explains invalid metadata and blocks even direct submits until corrected', () => {
+    const { onCreate, verify } = review();
+    const form = screen.getByRole('form');
+    const create = button('Create draft');
+    function invalid(label: string, value: string, message: RegExp) {
+      const input = field(label);
+      change(input, value);
+      expect(input.getAttribute('aria-invalid')).toBe('true');
+      expect(document.getElementById(input.getAttribute('aria-describedby')!)?.textContent).toMatch(message);
+      fireEvent.click(verify);
+      expect(create.disabled).toBe(true);
+      fireEvent.submit(form);
+      change(input, '');
+      expect(verify.checked).toBe(false);
+      expect(input.getAttribute('aria-invalid')).toBe('false');
+    }
+    invalid('Description', 'One line\nanother', /one line/i);
+    invalid('Nutrition', 'Protein\t6 g', /tabs/i);
+    invalid('Prep minutes', '-1', /whole number/i);
+    invalid('Cook minutes', '2.5', /whole number/i);
+    invalid('Total minutes', '1e2', /whole number/i);
+    invalid('Total minutes', '9007199254740992', /whole number/i);
+    for (const url of [
+      'javascript:alert(1)', 'ftp://example.org', '/recipe', 'https:example.org', 'https://bad host',
+      'https://@example.org', 'http://chef@example.org', 'https://chef:secret@example.org', 'http://[broken',
+    ]) invalid('Source URL', url, /HTTP.*without a username or password/i);
+    expect(onCreate).not.toHaveBeenCalled();
+    change(field('Prep minutes'), '0');
+    change(field('Source URL'), 'http://example.org/recipe');
+    fireEvent.click(verify);
+    fireEvent.click(create);
+    expect(onCreate.mock.calls[0]?.[0].metadata).toEqual({ prepMinutes: 0, sourceUrl: 'http://example.org/recipe' });
   });
 
   test('guards submission for invalid slugs, blank required fields and unverified changes', () => {

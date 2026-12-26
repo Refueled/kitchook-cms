@@ -1,1019 +1,859 @@
-/* The interface inherits tokens, font faces, dark mode, and the focus ring from
- * the published identity package, then adds dashboard layout only. */
 @import '@kitchook/brand/brand.css';
 
+/* Studio palette. Use --ink on sage, --on-pine on filled actions, and
+   --accent-ink on apricot, which keeps its colour in both themes. */
 :root {
-  --list-width: 21rem;
+  --paper: #faf8f2;
+  --surface: #fff;
+  --ink: #202f28;
+  --pine: #174d3b;
+  --on-pine: #fff;
+  --sage: #e5efe6;
+  --apricot: #f5b989;
+  --accent-ink: #35261e;
+  --muted: #5d6c63;
+  --rule: #e1e5dc;
+  --border: #c6cec5;
+  --soft: #f4f5f0;
+  --link: var(--pine);
+  --focus: #237457;
+  --danger: #a13a30;
+  --warning: #87461a;
+  --warning-bg: #fff0df;
+  --error-bg: #fcebe6;
+  --shadow: rgb(27 50 37 / 8%);
+  --border-width: 1px;
+  --shadow-offset: 0px;
+  --radius: 0.4375rem;
+  --panel-radius: 0.8125rem;
+  --editorial: Georgia, 'Times New Roman', serif;
+  --mono: ui-monospace, 'SFMono-Regular', Consolas, monospace;
+  --body-font: 'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-display: var(--body-font);
+  --font-nav: var(--body-font);
+  --font-recipe-title: var(--editorial);
+  --font-card-title: var(--editorial);
+  --coral: var(--apricot);
+  --yellow: #f9dfc2;
+  --mint: #d7ebde;
+  --blue: #dae8e2;
+  --control-height: 2.375rem;
+  --icon-size: 2rem;
   --gutter: 1rem;
-  /* Every control in a row is the same height. Chosen above the tallest natural
-   * height so the row clamps to one value rather than nearly matching, which
-   * matters because the toggle's smaller type would otherwise leave it short. */
-  --control-height: 2.75rem;
-  /* Square size for icon-only controls, and the height the badge beside one
-   * matches so a row reads as equally weighted. */
-  --icon-size: 1.9rem;
+  --list-width: clamp(17.5rem, 22vw, 21rem);
 }
 
-* {
-  box-sizing: border-box;
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #141c18;
+    --surface: #1d2822;
+    --ink: #f3f5ec;
+    --pine: #25634e;
+    --sage: #30493c;
+    --muted: #b0bfb3;
+    --rule: #354339;
+    --border: #53665b;
+    --soft: #25332b;
+    --link: #b0e0c5;
+    --focus: #86d6ae;
+    --danger: #ffb3a5;
+    --warning: #ffd2a3;
+    --warning-bg: #473627;
+    --error-bg: #462d29;
+    --shadow: rgb(0 0 0 / 18%);
+  }
 }
 
+*, *::before, *::after { box-sizing: border-box; }
 body {
   margin: 0;
   background: var(--paper);
   color: var(--ink);
-  font-family: var(--body-font);
-  font-size: 15px;
-  line-height: 1.5;
-}
-
-#root {
-  height: 100vh;
-}
-
-.app {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-}
-
-/* ---------------------------------------------------------------- header -- */
-
-.app-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--gutter);
-  padding: 0.9rem 1.25rem;
-  border-bottom: var(--border-width) solid var(--border);
-  background: var(--surface);
-}
-
-.brand {
-  display: flex;
-  align-items: baseline;
-  gap: 0.9rem;
-}
-
-.wordmark {
-  font-family: var(--font-wordmark);
-  font-size: 1.55rem;
-  font-weight: 550;
-  letter-spacing: -0.055em;
-  color: inherit;
-  text-decoration: none;
-  transition: font-weight var(--motion-brand) ease-out;
-}
-
-.wordmark:hover {
-  font-weight: 650;
-}
-
-.wordmark:active {
-  font-weight: 1000;
-}
-
-.wordmark__mark {
-  color: var(--coral);
-  font-weight: 1000;
-}
-
-.app-header__subtitle {
-  color: var(--muted);
-  font-size: 0.85rem;
-}
-
-.app-header__meta {
-  display: flex;
-  max-width: 100%;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.75rem;
-  color: var(--muted);
-  font-size: 0.8rem;
-}
-
-.path {
-  font-family: var(--font-nav);
-  max-width: 26rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  direction: rtl;
-  text-align: left;
-}
-
-/* ------------------------------------------------------------- workspace -- */
-
-.workspace {
-  display: grid;
-  grid-template-columns: var(--list-width) minmax(0, 1fr);
-  flex: 1;
-  min-height: 0;
-}
-
-.list-pane {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  border-right: var(--border-width) solid var(--border);
-  background: var(--surface);
-}
-
-.list-controls {
-  display: flex;
-  flex-direction: column;
-  gap: 0.6rem;
-  padding: 0.9rem;
-  border-bottom: 1px solid color-mix(in srgb, var(--border) 25%, transparent);
-}
-
-.list-scroll {
-  overflow-y: auto;
-  padding: 0.6rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-}
-
-.editor-pane {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  overflow-y: auto;
-}
-
-/* --------------------------------------------------------------- inputs -- */
-
-input[type='text'],
-input[type='number'],
-input[type='date'],
-input[type='url'],
-input[type='password'],
-select,
-textarea {
-  width: 100%;
-  padding: 0.5rem 0.6rem;
-  border: 2px solid var(--border);
-  border-radius: 0;
-  background: var(--paper);
-  color: inherit;
-  font: inherit;
-}
-
-/* Fields share the control height; a textarea is multi-line and does not. */
-input[type='text'],
-input[type='number'],
-input[type='date'],
-input[type='url'],
-input[type='password'],
-select {
-  min-height: var(--control-height);
-}
-
-textarea {
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-  font-size: 0.82rem;
-  line-height: 1.5;
-  resize: vertical;
-}
-
-input:disabled,
-select:disabled {
-  opacity: 0.55;
-}
-
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: 0.3rem;
-  min-width: 0;
-}
-
-.field > label,
-.field__label {
-  font-family: var(--font-display);
-  font-size: 0.72rem;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-
-.field__hint {
-  font-size: 0.75rem;
-  color: var(--muted);
-}
-
-/* A field whose content has a problem. The control and the message both say so,
- * because the summary at the top of the page can be out of view. */
-.field--invalid input,
-.field--invalid select,
-.field--invalid textarea,
-.field--invalid .token-list,
-.field--invalid .field-group input {
-  border-color: var(--coral);
-}
-
-.field__error {
-  align-self: flex-start;
-  padding: 0.1rem 0.35rem;
-  background: var(--coral);
-  color: var(--accent-ink);
-  font-size: 0.75rem;
-  font-weight: 700;
-}
-
-.grid {
-  display: grid;
-  gap: var(--gutter);
-}
-
-.grid--2 {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-.grid--3 {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-
-.grid--4 {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-}
-
-/* A labelled checkbox row, after the product's favorites filter: a native
- * checkbox tinted with the focus colour, inside a bordered box that fills with
- * coral while it is on. */
-.toggle-option {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.55rem;
-  padding: 0.5rem 0.65rem;
-  border: 2px solid var(--border);
-  background: var(--paper);
-  font-weight: 800;
-  cursor: pointer;
-}
-
-.toggle-option input {
-  width: 1.25rem;
-  height: 1.25rem;
-  flex: 0 0 auto;
-  accent-color: var(--focus);
-}
-
-.toggle-option:hover {
-  background: var(--yellow);
-  color: var(--accent-ink);
-}
-
-.toggle-option--on,
-.toggle-option--on:hover {
-  background: var(--coral);
-  color: var(--accent-ink);
-}
-
-/* --------------------------------------------------------------- buttons -- */
-
-button {
-  font: inherit;
-  cursor: pointer;
-}
-
-/* One button. Differentiation is background colour, with coral for the primary
- * action; nothing else changes the shape, because a second silhouette reads as a
- * different kind of control rather than a differently weighted one. */
-.button {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.45rem;
-  min-height: var(--control-height);
-  padding: 0.5rem 0.85rem;
-  border: 2px solid var(--ink);
-  border-radius: 0;
-  background: var(--paper);
-  color: var(--ink);
-  font-weight: 700;
-  box-shadow: 3px 3px 0 var(--shadow);
-  transition: transform 140ms ease-out;
-}
-
-.button:hover {
-  transform: translate(-1px, -1px);
-}
-
-.button:active {
-  transform: translate(1px, 1px);
-  box-shadow: 1px 1px 0 var(--shadow);
-}
-
-.button--primary {
-  background: var(--coral);
-  color: var(--accent-ink);
-}
-
-/* For dense rows, where a full-size button would dominate the row it sits in.
- * Same border and shadow, smaller box. */
-.button--compact {
-  padding: 0.25rem 0.55rem;
-  font-size: 0.78rem;
-  font-weight: 650;
-}
-
-.button:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-  transform: none;
-  box-shadow: 3px 3px 0 var(--shadow);
-}
-
-/* A field with its action attached, after the search bar: the button drops its
- * left border and its shadow so the two read as one control, and the focus ring
- * surrounds the pair rather than stopping at the input edge. */
-.field-group {
-  display: flex;
-  width: 100%;
-  outline: 4px solid transparent;
-  outline-offset: 4px;
-  transition: outline-color var(--motion-focus, 140ms) ease-out;
-}
-
-.field-group__action {
-  flex: 0 0 auto;
-  min-height: var(--control-height);
-  padding: 0.5rem 0.9rem;
-  border: 2px solid var(--ink);
-  border-left: 0;
-  border-radius: 0;
-  background: var(--coral);
-  color: var(--accent-ink);
-  font-weight: 900;
-  white-space: nowrap;
-}
-
-.field-group__action:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-@supports selector(.field-group:has(input:focus-visible)) {
-  .field-group:has(input:focus-visible) {
-    outline-color: var(--focus);
-  }
-
-  .field-group input:focus-visible {
-    outline: 0;
-    transition: none;
-  }
-}
-
-/* ----------------------------------------------------------- mode toggle -- */
-
-.mode-toggle {
-  display: inline-flex;
-  min-height: var(--control-height);
-  border: 2px solid var(--ink);
-}
-
-.mode-toggle__option {
-  border: 0;
-  border-radius: 0;
-  background: var(--paper);
-  color: var(--ink);
-  /* Matches the button box exactly, so the toggle and the buttons beside it line
-   * up rather than sitting at different heights. */
-  padding: 0.5rem 0.8rem;
-  font-family: var(--font-nav);
-  font-size: 0.76rem;
-  font-weight: 750;
-  letter-spacing: 0.03em;
-}
-
-.mode-toggle__option + .mode-toggle__option {
-  border-left: 2px solid var(--ink);
-}
-
-.mode-toggle__option[aria-pressed='true'] {
-  background: var(--ink);
-  color: var(--paper);
-}
-
-.mode-toggle__option:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
-/* ---------------------------------------------------------------- badges -- */
-
-.badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.3rem;
-  padding: 0.1rem 0.4rem;
-  border: 1.5px solid var(--ink);
-  font-family: var(--font-nav);
-  font-size: 0.68rem;
-  font-weight: 750;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-
-.badge--active {
-  background: var(--mint);
-  color: var(--accent-ink);
-}
-
-.badge--draft {
-  background: var(--yellow);
-  color: var(--accent-ink);
-}
-
-.badge--archived {
-  background: var(--paper);
-  color: var(--muted);
-  border-color: var(--muted);
-}
-
-.badge--problem {
-  background: var(--coral);
-  color: var(--accent-ink);
-}
-
-/* ----------------------------------------------------------- list items -- */
-
-.recipe-item {
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
-  width: 100%;
-  padding: 0.6rem 0.7rem;
-  border: 2px solid transparent;
-  background: transparent;
-  text-align: left;
-  color: inherit;
-}
-
-.recipe-item:hover {
-  background: color-mix(in srgb, var(--blue) 18%, transparent);
-}
-
-.recipe-item[aria-current='true'] {
-  border-color: var(--ink);
-  background: var(--paper);
-  box-shadow: 3px 3px 0 var(--shadow);
-}
-
-.recipe-item__top {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 0.5rem;
-}
-
-.recipe-item__title {
-  font-family: var(--font-card-title);
-  font-size: 0.98rem;
-  font-weight: 550;
-}
-
-.recipe-item__slug {
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-  font-size: 0.7rem;
-  color: var(--muted);
-}
-
-.recipe-item__tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.25rem;
-}
-
-.tag {
-  padding: 0.05rem 0.35rem;
-  background: var(--yellow);
-  color: var(--accent-ink);
-  font-family: var(--font-nav);
-  font-size: 0.66rem;
-  font-weight: 750;
-}
-
-.recipe-item__broken {
-  color: var(--accent-ink);
-  background: var(--coral);
-  padding: 0.1rem 0.3rem;
-  font-size: 0.7rem;
-  font-weight: 700;
-}
-
-/* -------------------------------------------------------------- sections -- */
-
-.section {
-  padding: 1.25rem 1.5rem;
-  border-bottom: 1px solid color-mix(in srgb, var(--border) 25%, transparent);
-}
-
-.section:last-child {
-  border-bottom: 0;
-}
-
-.section__title {
-  margin: 0 0 0.9rem;
-  font-family: var(--font-recipe-title);
-  font-size: 1.05rem;
-  font-weight: 700;
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-}
-
-.section__note {
-  margin: 0 0 0.9rem;
-  color: var(--muted);
-  font-size: 0.82rem;
-}
-
-.editor-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--gutter);
-  padding: 1.1rem 1.5rem;
-  border-bottom: var(--border-width) solid var(--border);
-  background: var(--surface);
-  position: sticky;
-  top: 0;
-  z-index: 2;
-}
-
-.editor-header h1 {
-  margin: 0;
-  font-family: var(--font-recipe-title);
-  font-size: 1.5rem;
-  font-weight: 800;
-  letter-spacing: -0.02em;
-}
-
-.editor-header__slug {
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-  font-size: 0.75rem;
-  color: var(--muted);
-}
-
-.editor-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-/* -------------------------------------------------------------- messages -- */
-
-.notice {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 0.75rem;
-  padding: 0.7rem 0.9rem;
-  border: 2px solid var(--ink);
-  font-size: 0.86rem;
-}
-
-/* Under the editor header, which supplies its own bottom rule, so it needs its
- * own separation rather than sitting against it. */
-.notice--page {
-  margin: 1rem 1.5rem;
-}
-
-/* Inside the section it belongs to, where the section's padding and heading
- * already supply the surrounding space. */
-.notice--inline {
-  margin: 0 0 0.9rem;
-}
-
-.notice--ok {
-  background: var(--mint);
-  color: var(--accent-ink);
-}
-
-.notice--error {
-  background: var(--coral);
-  color: var(--accent-ink);
-}
-
-.notice--warning {
-  background: var(--yellow);
-  color: var(--accent-ink);
-}
-
-.notice__body {
-  display: flex;
-  flex-direction: column;
-  gap: 0.15rem;
-}
-
-.notice__title {
-  font-weight: 750;
-}
-
-/* A glyph, not a boxed control. A bordered, filled square on a coloured banner
- * reads as an empty checkbox rather than a way to dismiss it. */
-.notice__dismiss {
+  font: 0.9375rem/1.5 var(--body-font);
+}
+
+::selection { background: var(--sage); color: var(--ink); }
+:where(button, input, textarea, select, summary, a, [tabindex]) {
+  outline-width: 2px;
+  outline-offset: 2px;
+}
+:where(button, input, textarea, select) { min-width: 0; color: inherit; font: inherit; }
+:where(button, summary, select) { cursor: pointer; }
+:where(button, input, textarea, select):disabled { cursor: not-allowed; }
+:where(button, input, textarea, select):disabled:not(.recipe-item) { opacity: 0.53; }
+:where(input, textarea)::placeholder { opacity: 1; color: var(--muted); }
+:where(h1, h2, h3, p) { margin: 0; }
+:where(h1, h2, h3) { font-family: var(--editorial); font-weight: 400; line-height: 1.2; }
+:where(code, .mono) { font-family: var(--mono); }
+.icon {
+  display: block;
   flex: none;
-  padding: 0.15rem 0.4rem;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  color: inherit;
-  font-size: 1.1rem;
-  font-weight: 700;
-  line-height: 1;
-  cursor: pointer;
+  width: 1rem;
+  height: 1rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
-
-.notice__dismiss:hover {
-  background: color-mix(in srgb, var(--accent-ink) 14%, transparent);
-}
-
-/* ----------------------------------------------------------- token input -- */
-
-.token-list {
-  display: flex;
-  flex-wrap: wrap;
-  /* Chips keep their own height instead of stretching to whatever else shares
-   * the row. */
-  align-items: flex-start;
-  gap: 0.35rem;
-  padding: 0.4rem;
-  border: 2px solid var(--border);
-  background: var(--paper);
-  outline: 4px solid transparent;
-  outline-offset: 4px;
-  transition: outline-color var(--motion-focus, 140ms) ease-out;
-}
-
-.token-list__item {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.3rem;
-  padding: 0.1rem 0.3rem 0.1rem 0.45rem;
-  background: var(--yellow);
-  color: var(--accent-ink);
-  font-family: var(--font-nav);
-  font-size: 0.78rem;
-  font-weight: 750;
-}
-
-.token-list__remove {
-  border: 0;
-  background: transparent;
-  color: inherit;
-  font-size: 0.9rem;
-  line-height: 1;
-  padding: 0 0.15rem;
-}
-
-.token-list__input {
-  /* Always on its own line. Sharing a line with a single short chip made the
-   * chip stretch to the field's height, which looked like a filled box with no
-   * field in it at all. */
-  flex: 1 1 100%;
-  min-width: 0;
-  /* Not a standalone field, so it does not take the shared control height. */
-  min-height: 0;
-  border: 0;
-  background: transparent;
-  padding: 0.15rem 0.2rem;
-  font: inherit;
-}
-
-/* One ring around the whole group, as the product's search row does. The input
- * had its outline removed to avoid a ring inside the bordered box, which left it
- * with no focus indicator at all: the border does not change on focus. When
- * :has() is unavailable the input keeps its own ring instead. */
-@supports selector(.token-list:has(input:focus-visible)) {
-  .token-list:has(input:focus-visible) {
-    outline-color: var(--focus);
-  }
-
-  .token-list__input:focus-visible {
-    outline: 0;
-    transition: none;
-  }
-}
-
-/* ---------------------------------------------------------------- misc -- */
-
-.empty {
-  padding: 2rem 1.5rem;
-  color: var(--muted);
-  text-align: center;
-  font-size: 0.88rem;
-}
-
-.problems {
-  margin: 0;
-  padding-left: 1.1rem;
-  font-size: 0.78rem;
-  color: var(--muted);
-}
-
-.mono {
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-}
-
-.inline-row {
-  display: flex;
-  gap: 0.4rem;
-  align-items: center;
-}
-
-.inline-row input {
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-}
-
-/* --------------------------------------------------------------- images -- */
-
-.image-list {
-  list-style: none;
-  margin: 0 0 0.7rem;
+.sr-only, .skip-link:not(:focus) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
   padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 0.4rem;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.skip-link:focus {
+  position: fixed;
+  z-index: 3;
+  top: 0.5rem;
+  left: 0.5rem;
+  padding: 0.625rem 1rem;
+  color: var(--on-pine);
+  background: var(--pine);
+  border-radius: var(--radius);
 }
 
-.image-row {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-  padding: 0.35rem;
-  border: 2px solid color-mix(in srgb, var(--border) 30%, transparent);
-}
-
-/* A little more room between the trailing control and the row's edge. */
-.image-row > .icon-button:last-child {
-  margin-inline-end: 0.4rem;
-}
-
-/* Parity with the icon button it sits beside, so the status and the control
- * read as one line of equally weighted things. */
-.image-row .badge {
-  min-height: var(--icon-size);
-}
-
-/* The row's own action, quiet like the controls beside it, so the row reads as a
- * line rather than a row of buttons. */
-.image-row .button {
-  min-height: var(--icon-size);
-  padding: 0.15rem 0.55rem;
-  font-size: 0.76rem;
-  font-weight: 650;
-  box-shadow: none;
-}
-
-.image-thumb {
-  width: 4rem;
-  height: 3rem;
-  flex: none;
-  object-fit: cover;
-  border: 1.5px solid var(--border);
-  background: var(--paper);
-}
-
-.image-thumb--missing {
+/* Shared controls */
+.button, .icon-button, .mode-toggle__option, .section-picker {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: var(--coral);
-  color: var(--accent-ink);
-  font-weight: 750;
-}
-
-.image-row__name {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 0.8rem;
-}
-
-/* ---------------------------------------------------------------- trash -- */
-
-.trash {
-  border-top: 1px solid color-mix(in srgb, var(--border) 25%, transparent);
-  padding: 0.6rem 0.9rem 0.9rem;
-}
-
-.trash > summary {
-  cursor: pointer;
-  font-family: var(--font-display);
-  font-size: 0.72rem;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-
-.trash__list {
-  list-style: none;
-  margin: 0.5rem 0;
+  gap: 0.4rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
   padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 0.45rem;
+  background: transparent;
+  color: var(--ink);
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.25;
+  text-decoration: none;
 }
-
-.trash__item {
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
-}
-
-.trash__row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.35rem 0.5rem;
-}
-
-.trash__slug {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 0.76rem;
-}
-
-.trash__time {
-  color: var(--muted);
-  font-size: 0.7rem;
-}
-
-.trash__actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.35rem;
-}
-
-.trash__restore-form {
-  display: flex;
-  flex-direction: column;
-  gap: 0.45rem;
-  padding: 0.55rem;
-  border: 2px solid color-mix(in srgb, var(--border) 40%, transparent);
-  background: var(--paper);
-}
-
-.trash__restore-form input[type='text'] {
-  min-height: var(--icon-size);
-  padding: 0.3rem 0.45rem;
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-  font-size: 0.78rem;
-}
-
-.trash__restore-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.35rem;
-}
-
-.trash__actions .button--compact,
-.trash__restore-actions .button--compact {
-  min-height: var(--icon-size);
-  box-shadow: none;
-}
-
-.trash__actions .button--compact:disabled,
-.trash__restore-actions .button--compact:disabled {
-  box-shadow: none;
-}
-
-.repair-editor {
-  width: 100%;
-  min-height: 22rem;
-  padding: 0.8rem;
-  border: 2px solid var(--ink);
-  background: var(--paper);
-  color: inherit;
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-  font-size: 0.82rem;
-  line-height: 1.55;
-  tab-size: 2;
-}
-
-.body-preview {
-  margin: 0;
-  padding: 0.8rem;
-  border: 2px solid var(--border);
-  background: var(--paper);
-  max-height: 18rem;
-  overflow: auto;
-  white-space: pre-wrap;
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-  font-size: 0.8rem;
-  line-height: 1.55;
-}
-
-.spacer {
-  flex: 1;
-}
-
-/* ----------------------------------------------------------- body editor -- */
-
-.item-rows {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 0.35rem;
-}
-
-.item-row {
-  display: flex;
-  align-items: center;
-  gap: 0.35rem;
-  width: 100%;
-}
-
-.item-row__marker {
+.button {
   flex: none;
-  width: 1.6rem;
-  text-align: right;
-  font-family: var(--font-nav);
-  font-size: 0.8rem;
-  font-weight: 750;
-  color: var(--muted);
+  min-height: var(--control-height);
+  padding: 0.45rem 0.875rem;
+  border-color: var(--border);
+  background: var(--surface);
 }
-
-/* A quiet control: no shadow, because the fields it sits beside have none and a
- * shadow makes a dense row read heavier than its content. */
+.button--compact { min-height: var(--icon-size); padding: 0.35rem 0.625rem; font-size: 0.8125rem; }
+.button--quiet { background: transparent; border-color: transparent; color: var(--muted); }
+.button--danger { color: var(--danger); }
 .icon-button {
   flex: none;
   width: var(--icon-size);
   height: var(--icon-size);
+  color: var(--muted);
+  font-size: 1.125rem;
+  font-weight: 450;
+}
+.button:hover:enabled, .icon-button:hover:enabled, .section-picker:hover,
+.mode-toggle__option:hover:enabled { background: var(--soft); color: var(--ink); }
+.button--danger:hover:enabled, .icon-button--danger:hover:enabled, .remove-group:hover:enabled {
+  background: var(--error-bg);
+  color: var(--danger);
+}
+.button--primary {
+  background: var(--pine);
+  border-color: var(--pine);
+  color: var(--on-pine);
+}
+.button--primary:hover:enabled {
+  background: color-mix(in srgb, var(--pine) 88%, black);
+  color: var(--on-pine);
+}
+.button--primary:active:enabled { background: color-mix(in srgb, var(--pine) 78%, black); }
+.plus { font-size: 1.1rem; font-weight: 400; line-height: 0.8; }
+
+:where(input[type='text'], input[type='number'], input[type='date'], input[type='url'],
+       input[type='password'], select, textarea), .token-list {
+  width: 100%;
+  min-height: var(--control-height);
+  padding: 0.45rem 0.65rem;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+textarea { resize: vertical; }
+:where(input, textarea, select):hover:enabled { border-color: var(--muted); }
+:where(input, textarea, select):focus { border-color: var(--focus); }
+input[type='checkbox'] { accent-color: var(--pine); }
+.toggle-option {
+  display: flex;
+  gap: 0.65rem;
+  align-items: center;
+  min-height: 2.875rem;
+  padding: 0.7rem 0.875rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--ink);
+  background: var(--surface);
+  cursor: pointer;
+  font-size: 0.9rem;
+  font-weight: 550;
+  line-height: 1.45;
+}
+.toggle-option input[type='checkbox'] {
+  flex: none;
+  width: 1.125rem;
+  height: 1.125rem;
+  margin: 0;
+  cursor: inherit;
+}
+.toggle-option:hover { border-color: var(--link); }
+.toggle-option--on { background: var(--sage); color: var(--ink); border-color: var(--link); }
+.toggle-option:has(input:disabled) { cursor: not-allowed; }
+.field { display: flex; flex-direction: column; min-width: 0; gap: 0.3rem; }
+.field > label, .field__label {
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  font-weight: 600;
+  color: var(--ink);
+}
+.field__hint, .field__error, .section__note {
+  font-size: 0.8rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+}
+.field__error { color: var(--danger); font-weight: 600; }
+.field--invalid :is(input, select, textarea, .token-list) { border-color: var(--danger); }
+.field-group { display: flex; align-items: stretch; gap: 0.4rem; }
+.grid { display: grid; gap: var(--gutter); min-width: 0; }
+.grid--2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.grid--3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.grid--4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.mode-toggle {
+  display: inline-flex;
+  flex: none;
+  padding: 0.1875rem;
+  border-radius: calc(var(--radius) + 2px);
+  background: var(--soft);
+  min-height: var(--control-height);
+}
+.mode-toggle__option {
+  padding: 0.325rem 0.75rem;
+  border-radius: calc(var(--radius) - 1px);
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+.mode-toggle__option[aria-pressed='true'], .mode-toggle__option[aria-pressed='true']:hover:enabled {
+  border-color: var(--rule);
+  background: var(--surface);
+  color: var(--link);
+  box-shadow: 0 1px 3px var(--shadow);
+}
+.badge {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  border: 2px solid var(--border);
-  border-radius: 0;
-  background: var(--paper);
-  color: inherit;
-  font-size: 0.9rem;
+  flex: none;
+  gap: 0.3rem;
+  padding: 0.2rem 0.45rem;
+  border-radius: calc(var(--radius) - 2px);
+  font: 600 0.75rem/1.25 var(--body-font);
+  letter-spacing: normal;
+  background: var(--soft);
+  color: var(--muted);
+}
+.badge--active { background: var(--sage); color: var(--ink); }
+.badge--draft { background: var(--apricot); color: var(--accent-ink); }
+.badge--problem { background: var(--error-bg); color: var(--danger); }
+
+/* Application frame: only the library list and the document scroll. */
+#root { height: 100vh; height: 100dvh; }
+.app { display: flex; flex-direction: column; height: 100%; }
+.app-header, .brand, .app-header__tools, .path { display: flex; align-items: center; min-width: 0; }
+.app-header {
+  flex: none;
+  justify-content: space-between;
+  gap: 1rem;
+  min-height: 4rem;
+  padding: 0.75rem 1.5rem;
+  border-bottom: 1px solid var(--rule);
+  background: var(--surface);
+}
+.wordmark {
+  font-family: var(--font-wordmark);
+  font-size: 1.65rem;
+  font-weight: 650;
   line-height: 1;
+  letter-spacing: -0.06em;
+  color: var(--link);
 }
-
-.icon-button:hover:not(:disabled) {
-  background: var(--yellow);
-  color: var(--accent-ink);
+.wordmark__mark { color: var(--apricot); font-weight: 1000; }
+.app-header__subtitle {
+  margin-left: 1.15rem;
+  padding-left: 1.15rem;
+  border-left: 1px solid var(--border);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 0.875rem;
+  font-weight: 550;
+  color: var(--muted);
 }
-
-.icon-button:disabled {
-  opacity: 0.3;
-  cursor: not-allowed;
+.app-header__tools { flex: none; gap: 0.625rem; }
+.app-header__tools > .button { min-height: 2.2rem; }
+.path {
+  color: var(--muted);
+  font-size: 0.8rem;
+  gap: 0.45rem;
+  margin-right: 0.7rem;
+  max-width: min(25vw, 24rem);
 }
-
-.group {
-  margin-bottom: 0.9rem;
-  padding: 0.7rem;
-  border: 2px dashed color-mix(in srgb, var(--border) 40%, transparent);
-}
-
-.group__header {
+.path bdi { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; direction: rtl; }
+.library-toggle { display: none; }
+.workspace { display: flex; flex: 1; min-height: 0; }
+.list-pane, .editing-area {
   display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  outline-offset: -3px;
+}
+.list-pane {
+  flex: 0 0 var(--list-width);
+  border-right: 1px solid var(--rule);
+  background: var(--surface);
+}
+.editing-area { flex: 1; container: editor / inline-size; }
+.list-scroll, .editor-pane, .trash {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+.list-scroll, .editor-pane { flex: 1; min-height: 0; }
+
+/* Recipe library */
+.list-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 0.95rem;
+  padding: 1.3rem 1.125rem 0;
+  border-bottom: 1px solid var(--rule);
+}
+.library-heading, .library-heading h2, .section-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 0.5rem;
-  margin-bottom: 0.5rem;
+}
+.library-heading h2 { font-size: 1.5rem; letter-spacing: -0.035em; }
+.recipe-count {
+  padding: 0.15rem 0.425rem;
+  border-radius: var(--radius);
+  color: var(--muted);
+  background: var(--soft);
+  font: 600 0.75rem/1.2 var(--body-font);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: normal;
+}
+.new-recipe { gap: 0.5rem; text-align: start; }
+.list-controls .new-recipe { padding-block: 0.2rem 1rem; border-bottom: 1px solid var(--rule); }
+.library-search { display: flex; align-items: center; position: relative; }
+.library-search > .icon { position: absolute; left: 0.7rem; color: var(--muted); pointer-events: none; }
+.library-search input { padding-inline: 2.1rem 1.85rem; font-size: 0.85rem; }
+.library-search input:not(:focus) { background: var(--soft); border-color: var(--rule); }
+.library-search .icon-button { position: absolute; right: 0.125rem; }
+.status-filters { display: flex; gap: 0.2rem; justify-content: space-between; margin-top: -0.4rem; }
+.status-filters button {
+  padding: 0.52rem 0.2rem 0.7rem;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 550;
+  margin-bottom: -1px;
+}
+.status-filters button:hover, .status-filters button[aria-pressed='true'] { color: var(--link); }
+.status-filters button[aria-pressed='true'] { border-color: currentColor; font-weight: 700; }
+.list-scroll { padding: 0.625rem; }
+.recipe-item {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  width: 100%;
+  margin-bottom: 0.2rem;
+  padding: 0.8rem 0.7rem;
+  border: 1px solid transparent;
+  border-radius: calc(var(--radius) + 2px);
+  background: transparent;
+  text-align: start;
+}
+.recipe-item:hover:enabled { background: var(--soft); }
+.recipe-item[aria-current='true'], .recipe-item[aria-current='true']:hover {
+  background: var(--sage);
+  border-color: color-mix(in srgb, var(--link) 12%, var(--sage));
+}
+.recipe-item__thumb {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 2.65rem;
+  height: 2.65rem;
+  object-fit: cover;
+  border-radius: var(--radius);
+  font: italic 1.25rem/1 var(--editorial);
+  background: var(--paper);
+  color: var(--link);
+}
+span.recipe-item__thumb { border: 1px solid var(--rule); }
+.recipe-item__copy { display: grid; flex: 1; min-width: 0; gap: 0.3rem; }
+.recipe-item__title { font-size: 0.9375rem; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
+.recipe-item__star { color: var(--warning); font-size: 0.85rem; }
+.recipe-item__meta {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 0.45rem;
+  color: var(--muted);
+  font-size: 0.75rem;
+  line-height: 1.25;
+}
+.recipe-status { display: flex; align-items: center; gap: 0.25rem; text-transform: capitalize; }
+.recipe-status::before, .unsaved::before {
+  content: '';
+  width: 0.4rem;
+  height: 0.4rem;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.recipe-status--active::before { background: var(--focus); }
+.recipe-status--draft::before, .unsaved::before { background: var(--apricot); }
+.recipe-item__slug {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding-left: 0.45rem;
+  border-left: 1px solid var(--border);
+}
+.recipe-item__broken, .library-problems { color: var(--danger); font-weight: 550; }
+.library-problems { padding: 0.75rem; font-size: 0.8125rem; overflow-wrap: anywhere; }
+.problems { margin: 0.25rem 0; padding-left: 1rem; font-weight: 400; }
+
+/* Editor commands stay outside the scrolling page: they never cover a field. */
+.editor-header, .save-actions, .edit-history, .section-picker, .unsaved {
+  display: flex;
+  align-items: center;
+}
+.editor-header {
+  flex: none;
+  gap: 0.9rem;
+  min-height: 3.875rem;
+  padding: 0.65rem clamp(1rem, 2.75cqi, 2.25rem);
+  border-bottom: 1px solid var(--rule);
+  background: var(--surface);
+}
+.edit-history .icon { width: 1.125rem; height: 1.125rem; }
+.section-picker {
+  position: relative;
+  min-height: var(--icon-size);
+  min-width: var(--icon-size);
+  padding: 0.3rem 0.625rem;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+.section-picker select { position: absolute; inset: 0; min-height: 0; height: 100%; opacity: 0; }
+.section-picker:focus-within, .favorite-toggle:focus-within, .token-list:has(input:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.save-actions { gap: 0.625rem; margin-left: auto; }
+.unsaved { gap: 0.4rem; font-size: 0.8125rem; color: var(--muted); }
+.unsaved::before { width: 0.5rem; height: 0.5rem; }
+.revert-button { font-size: 0.8125rem; padding-inline: 0.625rem; }
+.save-button { min-width: 5.25rem; }
+.save-button:disabled { opacity: 0.67; }
+.editor-pane { display: flex; flex-direction: column; scroll-padding-block: 1rem; }
+.editor-document {
+  --page-gap: clamp(1rem, 2.6cqi, 2rem);
+  width: min(100%, 80rem);
+  margin-inline: auto;
+  padding: var(--page-gap);
+  overflow-wrap: anywhere;
+}
+.recipe-layout { display: grid; grid-template-columns: minmax(0, 1fr) clamp(17rem, 28cqi, 21rem); }
+.recipe-layout, .recipe-meta { gap: var(--page-gap); align-items: start; }
+.recipe-meta { display: grid; grid-template-columns: minmax(0, 1fr); }
+.panel {
+  min-width: 0;
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: var(--panel-radius);
+}
+.section { min-width: 0; padding: clamp(1.25rem, 3cqi, 2.375rem); }
+.section[tabindex] { outline-offset: -2px; }
+.recipe-writing .section + .section { border-top: 1px solid var(--rule); }
+.section__title {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  margin: 0 0 1rem;
+  font-family: var(--editorial);
+  font-weight: 400;
+  font-size: clamp(1.375rem, 2.5cqi, 1.75rem);
+  letter-spacing: -0.025em;
+  line-height: 1.2;
+}
+.section-heading { flex-wrap: wrap; margin-bottom: 0.875rem; }
+.section-heading .section__title { margin-bottom: 0; }
+.section__note { margin: 0 0 0.875rem; }
+.recipe-meta .section { --gutter: 0.75rem; padding: clamp(1rem, 1.9cqi, 1.4rem); }
+.recipe-meta .section__title { font-size: 1.25rem; }
+.recipe-meta .field__hint { margin-top: 0.35rem; }
+.recipe-meta p.field__hint { margin-top: 0.75rem; }
+.recipe-meta select { text-transform: capitalize; }
+.recipe-meta .grid { grid-auto-columns: minmax(0, 1fr); }
+.recipe-meta .source-fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr)); }
+.file-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-top: 0.875rem;
+  color: var(--muted);
+  font-size: 0.75rem;
 }
 
+/* Write the title, introduction, and recipe as one uninterrupted page. */
+.recipe-intro { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.125rem; }
+.recipe-intro .field > label { color: var(--muted); }
+.recipe-intro textarea, .item-row textarea, .group__header input {
+  field-sizing: content;
+  resize: none;
+  max-height: 18rem;
+  border-color: transparent;
+  min-height: 0;
+  padding: 0.25rem 0.45rem;
+  background: transparent;
+  overflow-wrap: anywhere;
+}
+.recipe-intro textarea {
+  width: calc(100% + 1rem);
+  margin-inline: -0.5rem;
+  padding-block: 0.125rem;
+  font-size: 1rem;
+  line-height: 1.6;
+  color: var(--ink);
+}
+#fm-title, .raw-document h1, .welcome h1 {
+  font-family: var(--editorial);
+  font-size: clamp(2rem, 3.8cqi, 2.875rem);
+  font-weight: 400;
+  line-height: 1.13;
+  letter-spacing: -0.04em;
+}
+.recipe-intro textarea:hover:enabled, .group__header input:hover:enabled, .item-row textarea:hover:enabled {
+  background: var(--soft);
+}
+.recipe-intro textarea:focus, .group__header input:focus, .item-row textarea:focus {
+  border-color: var(--focus);
+  background: var(--surface);
+}
+.recipe-intro .field--invalid textarea { border-color: var(--danger); }
+.time-fields {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.75rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--rule);
+  font-variant-numeric: tabular-nums;
+}
+.time-fields input { font-size: 0.9375rem; }
+.favorite-toggle {
+  position: relative;
+  display: inline-flex;
+  gap: 0.3rem;
+  align-items: center;
+  padding: 0.4rem 0.25rem;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  border-radius: var(--radius);
+}
+.favorite-toggle input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; opacity: 0; }
+.favorite-toggle input:disabled { opacity: 0; }
+.favorite-toggle input:checked + .icon { fill: var(--apricot); color: var(--warning); }
+.favorite-toggle:hover { color: var(--ink); }
+
+.grouped-list { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.group { flex: 1 0 100%; min-width: 0; }
+.group + .group { margin-top: 0.75rem; }
+.group__header, .item-row { display: flex; align-items: center; }
+.group__header { margin: -0.35rem -0.45rem 0.25rem; gap: 0.5rem; }
 .group__header input {
-  font-family: var(--font-display);
-  font-weight: 700;
+  flex: 1;
+  min-height: var(--icon-size);
+  font-size: 1rem;
+  font-weight: 650;
+  color: var(--link);
+}
+.group__header input::placeholder { font-size: 0.875rem; font-weight: 450; }
+.remove-group { font-size: 0.75rem; font-weight: 500; }
+.item-row { padding-block: 0.25rem; border-bottom: 1px solid var(--rule); }
+.item-row__marker {
+  flex: 0 0 1.4rem;
+  align-self: flex-start;
+  padding-top: 0.3rem;
+  color: var(--link);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.item-row textarea {
+  flex: 1;
+  min-height: var(--icon-size);
+  font-size: 0.9375rem;
+  line-height: 1.55;
+  margin-right: 0.35rem;
+}
+.item-row .icon-button { align-self: flex-start; }
+.item-row .icon-button:disabled { opacity: 0.28; }
+.add-item { color: var(--link); }
+.item-rows .add-item { margin-top: 0.5rem; }
+/* The last group's add buttons share a baseline without changing tab order. */
+.group:last-of-type:not(:only-child) .item-rows .add-item { margin-right: 7rem; }
+.group + .add-group { margin: calc(-1 * var(--icon-size) - 0.5rem) 0 0 auto; }
+.markdown-field, .repair-editor { font: 0.875rem/1.6 var(--mono); tab-size: 2; padding: 0.9rem; }
+.raw-document h1 { margin-bottom: 1rem; }
+.raw-document .notice { margin-bottom: 1rem; }
+.repair-editor { min-height: 55dvh; }
+
+/* Recipe media and classification */
+.image-list, .trash__list { margin: 0; padding: 0; list-style: none; }
+.image-list { display: flex; flex-direction: column; gap: 0.6rem; }
+.image-row { display: flex; align-items: center; gap: 0.45rem; }
+.image-row--active { flex-wrap: wrap; order: -1; }
+.image-row__name {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.75rem;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.image-thumb {
+  width: 3.25rem;
+  aspect-ratio: 4/3;
+  border-radius: var(--radius);
+  object-fit: cover;
+  background: var(--soft);
+}
+.image-row--active .image-thumb { width: 100%; aspect-ratio: 16/10; max-height: 18rem; }
+.image-placeholder {
+  display: grid;
+  justify-items: center;
+  gap: 0.625rem;
+  text-align: center;
+  padding: 1.25rem;
+  color: var(--muted);
+  border-radius: var(--radius);
+  background: var(--soft);
+  font-size: 0.8125rem;
+}
+.image-placeholder .icon { width: 1.5rem; height: 1.5rem; }
+.clear-image { margin-left: -0.625rem; }
+.token-list { display: flex; align-items: center; flex-wrap: wrap; gap: 0.25rem; padding: 0.3rem; }
+.token-list__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.1rem;
+  max-width: 100%;
+  padding-left: 0.45rem;
+  border-radius: calc(var(--radius) - 2px);
+  background: var(--sage);
+  color: var(--ink);
+  font-size: 0.8125rem;
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+.token-list__remove {
+  flex: none;
+  width: 1.6rem;
+  height: 1.6rem;
+  padding: 0;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  font-size: 1rem;
+}
+.token-list__remove:hover:enabled { color: var(--danger); }
+.token-list__input {
+  flex: 1 1 3.25rem;
+  min-height: 1.6rem;
+  padding: 0.125rem 0.3rem;
+  border: 0;
+  background: transparent;
+}
+.token-list:has(input:focus-visible) input { outline: none; }
+
+/* Notices and empty states */
+.notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  padding: 0.7rem 0.875rem;
+  border-radius: var(--radius);
+  background: var(--soft);
+  color: var(--ink);
+  font-size: 0.84375rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.notice--page { flex: none; max-height: 23dvh; overflow-y: auto; border-radius: 0; padding-inline: 1.5rem; }
+.section > .notice--inline, .trash .notice { margin-bottom: 0.9rem; }
+.notice--ok { background: var(--sage); color: var(--ink); }
+.notice--error { background: var(--error-bg); color: var(--danger); }
+.notice--warning { background: var(--warning-bg); color: var(--warning); }
+.notice__icon { margin-top: 0.1rem; }
+.notice__body { display: flex; flex: 1; flex-wrap: wrap; gap: 0.125rem 0.5rem; min-width: 0; }
+.notice__title { font-weight: 700; }
+.notice__dismiss { margin: -0.375rem -0.5rem -0.375rem 0; color: inherit; }
+.empty { padding: 1.625rem 1rem; text-align: center; color: var(--muted); font-size: 0.875rem; }
+.empty p + .button { margin-top: 0.75rem; }
+.welcome {
+  width: min(100%, 32rem);
+  margin: auto;
+  padding: clamp(1.25rem, 5cqi, 3rem);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.welcome h1 { font-size: clamp(2rem, 5cqi, 2.5rem); }
+.cookbook-illustration { width: 9rem; margin-bottom: 1.5rem; color: var(--link); }
+.welcome > p { margin-block: 0.875rem 1.625rem; color: var(--muted); }
+.welcome .notice { text-align: start; margin-bottom: 1rem; }
+.welcome .new-recipe { padding-top: 1.5rem; border-top: 1px solid var(--border); }
+
+/* The trash gets its own bounded scroll area even with many deleted recipes. */
+.trash { flex: none; max-height: 48%; padding: 0 1.125rem; border-top: 1px solid var(--rule); }
+.trash[open] { padding-bottom: 1rem; }
+.trash > summary {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 1rem 0;
+  font-weight: 600;
+  font-size: 0.875rem;
+  color: var(--muted);
+  list-style: none;
+  outline-offset: -2px;
+}
+.trash > summary::-webkit-details-marker { display: none; }
+.trash > summary:hover { color: var(--link); }
+.trash__chevron { margin-left: auto; }
+.trash[open] .trash__chevron { transform: rotate(180deg); }
+.trash__item { margin-bottom: 0.875rem; padding-bottom: 0.875rem; border-bottom: 1px solid var(--rule); }
+.trash__row, .trash__actions, .trash__restore-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+.trash__row { margin-bottom: 0.5rem; font-size: 0.75rem; }
+.trash__slug { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trash__time { color: var(--muted); }
+.trash__actions .icon-button { margin-left: auto; }
+.trash__restore-form { margin-top: 0.75rem; overflow-wrap: anywhere; }
+.trash__restore-actions, .trash p.field__hint { margin-top: 0.5rem; }
+
+/* Let the editor respond to its own width, independent of the sidebar. */
+@container editor (max-width: 48rem) {
+  .recipe-layout { grid-template-columns: minmax(0, 1fr); }
+  .recipe-meta { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .editor-document { max-width: 44rem; }
+}
+@container editor (max-width: 39rem) {
+  .recipe-meta { grid-template-columns: minmax(0, 1fr); }
+  .editor-header { gap: 0.35rem; min-height: 3.5rem; padding: 0.575rem 0.75rem; }
+  .save-actions { gap: 0.35rem; }
+  .section-picker, .revert-button { width: var(--icon-size); min-height: var(--icon-size); padding: 0; }
+  .section-picker span, .revert-button span { display: none; }
+  .editor-document { --page-gap: 0.875rem; }
+  .section { padding: 1.125rem; }
+  .notice--page { padding-inline: 0.875rem; }
+  .save-button { min-width: 4rem; padding-inline: 0.625rem; }
+  .time-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .item-row { flex-wrap: wrap; }
+  .item-row__marker { flex-basis: 1.125rem; }
+  .group__header input { min-width: 6rem; }
+  .group__header input::placeholder { font-size: 0.8125rem; }
+}
+@container editor (max-width: 31rem) {
+  .editor-header { gap: 0.125rem; padding-inline: 0.625rem; }
+  .mode-toggle__option { padding-inline: 0.525rem; }
+  .unsaved span { position: absolute; clip-path: inset(50%); width: 1px; overflow: hidden; }
+  .recipe-intro { gap: 0.875rem; }
+  .time-fields { padding-top: 0.875rem; }
+  .save-actions { gap: 0.1rem; }
+  .item-row textarea { padding-inline: 0.25rem; margin-right: 0; }
+}
+@container editor (max-width: 22.5rem) {
+  .editor-header { flex-wrap: wrap; padding-inline: 0.5rem; }
+  .mode-toggle__option { padding-inline: 0.35rem; font-size: 0.75rem; }
+  .editor-header { --icon-size: 1.8125rem; }
+  .save-button { min-width: 3.125rem; padding-inline: 0.45rem; }
+  .editor-document { --page-gap: 0.5rem; }
+  .section { padding: 0.875rem; }
+  .welcome .field-group { flex-wrap: wrap; }
 }
 
-@media (max-width: 900px) {
-  .workspace {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(12rem, 40%) minmax(0, 1fr);
-  }
-
-  .list-pane {
-    border-right: 0;
-    border-bottom: var(--border-width) solid var(--border);
-  }
-
-  .grid--4 {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
+/* On phones the library replaces the editor, rather than sharing a tiny slice
+   of the viewport with it. No offscreen controls remain in the tab order. */
+@media (max-width: 57.5rem) {
+  .library-toggle { display: inline-flex; }
+  .path { display: none; }
+  .list-pane { flex: 1; display: none; border-right: 0; }
+  .workspace[data-library-open='true'] .list-pane { display: flex; }
+  .workspace[data-library-open='true'] .editing-area { display: none; }
+  .app-header { min-height: 3.5rem; padding: 0.625rem 1rem; }
+  .list-controls { gap: 0.75rem; padding-top: 1rem; }
+  .app-header__tools { gap: 0.4rem; }
+  .list-controls, .list-scroll, .trash { width: min(100%, 42rem); margin-inline: auto; }
+  .recipe-item__title { font-size: 1rem; }
+  .status-filters button { flex: 1; min-height: 2.75rem; }
 }
-
-@media (max-width: 620px) {
-  .grid--2,
-  .grid--3,
-  .grid--4 {
-    grid-template-columns: minmax(0, 1fr);
-  }
+@media (max-width: 40rem) {
+  .app-header { gap: 0.5rem; padding: 0.625rem 0.75rem; }
+  .app-header__subtitle { display: none; }
+  .app-header__tools > .button { min-height: 2.25rem; padding: 0.375rem 0.5rem; gap: 0.3rem; }
+  .wordmark { font-size: 1.4rem; }
+  .app-header__tools > .button:not(.library-toggle) svg { display: none; }
+  :where(input[type='text'], input[type='date'], input[type='url'], select, textarea),
+  .library-search input, .time-fields input, .item-row textarea { font-size: 1rem; }
+  .grid--2, .grid--3, .grid--4 { grid-template-columns: minmax(0, 1fr); }
+  .recipe-meta .grid--2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 24.25rem) {
+  .app-header { padding-inline: 0.5rem; }
+  .app-header__tools { gap: 0.25rem; }
+  .app-header__tools > .button { padding-inline: 0.4rem; font-size: 0.75rem; }
+  .wordmark { font-size: 1.25rem; }
+  .library-toggle svg { display: none; }
+}
+@media (max-height: 40rem) {
+  .list-pane { overflow-y: auto; }
+  .list-controls, .list-scroll, .trash { flex: none; max-height: none; overflow: visible; }
+  .list-scroll { flex-grow: 1; }
+}
+@media (pointer: coarse) {
+  .recipe-item, .button, .icon-button, summary { touch-action: manipulation; }
+  .token-list__remove { width: 2rem; height: 2rem; }
+}
+@supports not (field-sizing: content) {
+  #fm-title, .recipe-intro textarea, .item-row textarea { min-height: 3em; resize: vertical; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none; }
+}
+@media (forced-colors: active) {
+  .recipe-item[aria-current='true'], [aria-pressed='true'] { outline: 2px solid Highlight; }
+  .favorite-toggle input { position: static; width: 1rem; height: 1rem; opacity: 1; }
+  .favorite-toggle .icon { display: none; }
 }
