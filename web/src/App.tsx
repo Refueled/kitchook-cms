@@ -22,6 +22,7 @@ import { draftHistory, emptyHistory, type Draft } from './history.ts';
 import { planModeSwitch } from './mode.ts';
 import { canRebasePatch, describePlan, hasPendingChanges, planSave } from './save.ts';
 import type { BodySection, CookbookInfo, RecipeDetail, RecipeList, TrashEntry } from './types.ts';
+import { ScanImport } from './components/ScanImport.tsx';
 import { CookbookSettings } from './components/CookbookSettings.tsx';
 import { BodyEditor } from './components/BodyEditor.tsx';
 import { FrontmatterEditor } from './components/FrontmatterEditor.tsx';
@@ -302,6 +303,21 @@ export default function App() {
     }
   }
 
+  async function openImportedDraft(slug: string): Promise<void> {
+    setBusy(true);
+    try {
+      await refreshList();
+      await openRecipe(slug);
+      setRawMode(false);
+      showNotice('recipes', { kind: 'ok', title: `Imported ${slug}`, detail: 'Saved as a draft. Check the recipe before publishing.' });
+    } catch (error) {
+      // The create already succeeded. Never invite a second submission.
+      showNotice('recipes', { kind: 'warning', title: `Draft ${slug} was saved`, detail: `Reload to see it. ${messageOf(error)}` });
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function create(slug: string): Promise<void> {
     if (busy || !canDiscard()) return;
     setBusy(true);
@@ -544,6 +560,7 @@ export default function App() {
               <span>
                 {list.recipes.length} recipe{list.recipes.length === 1 ? '' : 's'}
               </span>
+              <ScanImport disabled={busy} canCreate={canDiscard} onCreated={slug => void openImportedDraft(slug)} />
               <CookbookSettings disabled={busy} onSaved={({ title }) => setInfo({ ...info, title })} />
               <span className="path mono" title={info.contentDir}>
                 {info.contentDir}

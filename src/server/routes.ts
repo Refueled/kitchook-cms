@@ -1,3 +1,4 @@
+import { lstat } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { extname } from 'node:path';
 import { CmsError } from '../core/errors.ts';
@@ -20,6 +21,7 @@ import {
   patchRecipeBody,
   patchRecipeFrontmatter,
   readRecipeDocument,
+  recipeDirectory,
   recipeImagePath,
   renameRecipe,
   writeRecipeDocument,
@@ -27,6 +29,7 @@ import {
 } from '../core/recipes.ts';
 import { emptyTrash, listTrash, removeTrashEntry, restoreTrashEntry } from '../core/trash.ts';
 import { serveStatic, type StaticAssets } from './static.ts';
+import { reviewedDocument } from './scan.ts';
 import {
   BINARY_BODY_LIMIT,
   HttpError,
@@ -121,6 +124,23 @@ interface Route {
 }
 
 const ROUTES: Route[] = [
+  {
+    method: 'POST',
+    pattern: /^\/api\/ingest\/draft$/,
+    async handler({ req, res, paths }) {
+      const { slug, text } = reviewedDocument(await readJson(req));
+      // A directory without recipe.md may still contain a user's images or a
+      // broken link. Never adopt it as an imported recipe.
+      try {
+        await lstat(recipeDirectory(paths, slug));
+        throw new CmsError('ALREADY_EXISTS', 'This recipe slug is already in use.');
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      }
+      const written = await writeRecipeDocument(paths, slug, text, { expectedEtag: null });
+      sendJson(res, 201, { slug }, { location: `/api/recipes/${slug}`, ...withEtag(written.etag) });
+    },
+  },
   {
     method: 'GET',
     pattern: /^\/api\/health$/,

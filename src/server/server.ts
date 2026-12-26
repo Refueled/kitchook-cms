@@ -6,6 +6,7 @@ import { buildSecurityPolicy, evaluateRequest, isMutating } from './security.ts'
 import { handleRequest, mapError } from './routes.ts';
 import { resolveStaticAssets } from './static.ts';
 import { sendError } from './http.ts';
+import { handleScan } from './scan.ts';
 
 /** Loopback only: this server can rewrite the user's recipe files. */
 export const DEFAULT_HOST = '127.0.0.1';
@@ -75,6 +76,12 @@ export async function startServer(options: ServeOptions = {}): Promise<RunningSe
         const failure = evaluateRequest(req, policy);
         if (failure !== null) {
           sendError(res, failure.status, failure.code, failure.message);
+          return;
+        }
+        // Vision requests can take minutes and don't write cookbook data.
+        // The separate reviewed-draft route still joins the write queue.
+        if (req.url === '/api/ingest' && (req.method === 'POST' || req.method === 'GET')) {
+          await handleScan(req, res);
           return;
         }
         if (!isMutating(req.method)) {

@@ -1,3 +1,4 @@
+import { encodeScan, scanExtension, type Provider, type ScanDraft, type ScanResult } from './scan.ts';
 import type {
   BodySection,
   BodySectionContent,
@@ -65,6 +66,35 @@ async function send<T>(path: string, init: RequestInit = {}): Promise<Envelope<T
   }
 
   return { data: payload as T, etag };
+}
+
+export function scanAvailability(signal: AbortSignal) {
+  return send<{ available: boolean }>('/api/ingest', { signal });
+}
+
+export function checkProvider(provider: Provider, signal: AbortSignal) {
+  return send<{ ok: true }>('/api/ingest', {
+    method: 'POST', signal, redirect: 'error',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ action: 'check', ...provider }),
+  });
+}
+
+export async function extractScan(provider: Provider, file: File, signal: AbortSignal) {
+  const extension = scanExtension(file);
+  const data = await encodeScan(file, signal);
+  return send<ScanResult>('/api/ingest', {
+    method: 'POST', signal, redirect: 'error',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ action: 'extract', ...provider, extension, data, allowUpload: true }),
+  });
+}
+
+export function createScanDraft(draft: ScanDraft) {
+  return send<{ slug: string }>('/api/ingest/draft', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ ...draft, reviewed: true }),
+  });
 }
 
 export function fetchInfo(): Promise<Envelope<CookbookInfo>> {

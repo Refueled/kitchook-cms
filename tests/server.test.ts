@@ -39,6 +39,62 @@ function json(server: RunningServer, path: string, method: string, body: unknown
   });
 }
 
+const scanDraft = {
+  reviewed: true, slug: 'fresh-soup', title: 'Soup: "Two"',
+  ingredientGroups: [
+    { name: 'Stock', ingredients: ['1 cup water', '1/2 onion'] },
+    { name: 'Finish', ingredients: ['Salt'] },
+  ],
+  instructions: ['Simmer.', 'Serve.'],
+  notes: ['<script>alert(1)</script>', '[link](https://example.org)'],
+};
+
+test('reviewed scan creates a new draft, never overwrites and treats provider markup as text', async (t) => {
+  const { server, fixture } = await withServer(t);
+  const path = '/api/ingest/draft';
+  const created = await json(server, path, 'POST', scanDraft);
+  assert.equal(created.status, 201);
+  const document = await readFile(recipeFile(fixture, scanDraft.slug), 'utf8');
+  assert.match(document, /\nstatus: draft\n/);
+  assert.match(document, /### Stock\n\n- 1 cup water\n- 1\/2 onion/);
+  assert.match(document, /1\. Simmer\.\n2\. Serve\./);
+  assert.ok(!document.includes('<script>') && !document.includes('[link]('));
+  const detail = await (await api(server, `/api/recipes/${scanDraft.slug}`)).json() as {
+    frontmatter: { title: string }; sections: Array<{ content: { groups: unknown[] } }>;
+  };
+  assert.equal(detail.frontmatter.title, scanDraft.title);
+  assert.equal(detail.sections[0]?.content.groups.length, 2);
+  const duplicate = await json(server, path, 'POST', { ...scanDraft, title: 'Different' });
+  assert.equal(duplicate.status, 409);
+  assert.equal(await readFile(recipeFile(fixture, scanDraft.slug), 'utf8'), document);
+});
+
+test('scan draft creation requires review and rejects unsafe values before touching disk', async (t) => {
+  const { server, fixture } = await withServer(t);
+  for (const changes of [
+    { reviewed: false }, { slug: '../unsafe' }, { status: 'active' }, { title: 'x\nstatus: active' },
+    { notes: ['\n## Other\n- injected'] }, { instructions: [] }, { ingredientGroups: [] },
+  ]) {
+    const response = await json(server, '/api/ingest/draft', 'POST', { ...scanDraft, ...changes });
+    assert.ok([400, 422].includes(response.status), `${response.status}: ${JSON.stringify(changes)}`);
+  }
+  assert.deepEqual(await readdir(fixture.recipesDir), []);
+});
+
+test('vision calls need a configured local importer and the CMS request proof', async (t) => {
+  const { server } = await withServer(t);
+  const previous = process.env.KITCHOOK_INGEST_DIR;
+  delete process.env.KITCHOOK_INGEST_DIR;
+  t.after(() => { if (previous !== undefined) process.env.KITCHOOK_INGEST_DIR = previous; });
+  const path = '/api/ingest';
+  assert.deepEqual(await (await api(server, path)).json(), { available: false });
+  const untrusted = await fetch(new URL(path, server.origin), { method: 'POST' });
+  assert.equal(untrusted.status, 403);
+  const response = await json(server, path, 'POST', { apiKey: 'secret-placeholder' });
+  assert.equal(response.status, 503);
+  assert.ok(!(await response.text()).includes('secret-placeholder'));
+});
+
 /** Raw socket request so forbidden headers such as Host can be forged. */
 function raw(
   server: RunningServer,

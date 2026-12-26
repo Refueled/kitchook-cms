@@ -19,7 +19,7 @@ A recipe collection is the source of truth, and a bug in a content manager can d
 - **Soft delete.** Deleting a recipe moves its whole directory to `.kitchook-cms/trash/<slug>-<timestamp>` instead of removing it. Git remains the real safety net; this covers work that was never committed.
 - **Validated configuration.** `instance.config.json` is re-validated against the published contract before every write, so the manager cannot commit a configuration a build would reject.
 
-Nothing in this layer reaches the network.
+Ordinary editing and `doctor` stay local. The optional [scan importer](#import-a-scan) contacts a vision provider only when explicitly requested.
 
 ## What this is, and what it is not
 
@@ -73,6 +73,35 @@ To check a cookbook without starting anything:
 ```sh
 npm run cms -- doctor --content-dir ../my-cookbook
 ```
+
+## Import a scan
+
+Optional: install the companion `kitchook-ingest` checkout with the CMS bridge, Python 3.12 and `uv`. The CMS does not download Python or discover code inside a cookbook. Use a trusted checkout: its Python interpreter executes with your permissions.
+
+From `kitchook-cms` with the projects side by side:
+
+```sh
+(cd ../kitchook-ingest && uv sync --locked)
+export KITCHOOK_INGEST_DIR="$(cd ../kitchook-ingest && pwd)"
+npm run ui:build
+npm run cms -- serve --content-dir ../my-cookbook
+```
+
+PowerShell:
+
+```powershell
+uv sync --locked --project ../kitchook-ingest
+$env:KITCHOOK_INGEST_DIR = (Resolve-Path ../kitchook-ingest).Path
+npm run ui:build
+npm run cms -- serve --content-dir ../my-cookbook
+```
+
+1. Open the local CMS on `127.0.0.1`, choose **Import scan**, and drop a JPEG, PNG, TIFF or PDF (one complete recipe, up to 16 MiB). Multiple pages in a single file are supported.
+2. Enter a trusted API base including its version prefix (for example `https://api.openai.com/v1`), a vision model ID and a bearer key. The endpoint must accept OpenAI-compatible `/chat/completions` requests with PNG data URLs. HTTPS is required except on numeric loopback addresses. **Test vision** uses a generated image only.
+3. Confirm upload and choose **Extract recipe**. A fresh image-reading challenge must pass before any page is sent. Budget for one check plus one request per page. The provider can see all visible content and may retain it. Cancellation cannot recall sent pages or reverse charges.
+4. Compare the draft with each original page, not just the model's transcription. Correct quantities, steps and any omissions. Verify the result and choose **Create draft**. Existing slugs cannot be overwritten. The normal editor opens the new recipe; publishing is a separate decision.
+
+The key is entered per dialog, not persisted in CMS settings or passed on a command line. Only the base and model are remembered in the current tab's memory. The local bridge uses a temporary workspace, not your cookbook. No scan, key, transcript or provider response is attached to the saved Markdown. Keep your own originals; use the ingest CLI instead if you need persistent provenance records. The importer runs one job at a time with a five-minute timeout and does not block ordinary saves.
 
 ## Requirements
 
@@ -146,6 +175,9 @@ npm run cms -- serve --content-dir ../my-cookbook
 | --- | --- | --- |
 | `GET` | `/api/health` | Content directory and cookbook title. |
 | `GET` | `/api/config` | Instance configuration. |
+| `GET` | `/api/ingest` | Check local importer availability, without contacting a provider. |
+| `POST` | `/api/ingest` | Test vision or extract pages with explicit upload permission; never writes a recipe. |
+| `POST` | `/api/ingest/draft` | Create a new, reviewed draft from literal recipe fields. |
 | `PUT` | `/api/config` | Replace the instance configuration. |
 | `GET` | `/api/recipes` | Recipe tree plus anything the manager refuses to interpret. |
 | `POST` | `/api/recipes` | Create a recipe from a slug, with an optional `text` and `status`. |
