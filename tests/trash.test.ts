@@ -55,18 +55,25 @@ test('several deleted recipes list newest first', async (t) => {
   t.after(() => fixture.cleanup());
 
   const paths = await resolveContentPaths({ contentDir: fixture.root });
-  for (const slug of ['alpha', 'beta', 'gamma']) await deleteRecipe(paths, slug);
-
+  for (const name of ['gamma-2026-01-01T00-00-00-000Z', 'alpha-2026-02-01T00-00-00-000Z', 'beta-2026-03-01T00-00-00-000Z']) {
+    await mkdir(join(paths.trashDir, name), { recursive: true });
+  }
   const entries = await listTrash(paths);
+  assert.deepEqual(entries.map((entry) => entry.slug), ['beta', 'alpha', 'gamma']);
+});
 
-  assert.deepEqual(
-    entries.map((entry) => entry.slug).sort(),
-    ['alpha', 'beta', 'gamma'],
-  );
-
-  // Names carry the timestamp, so descending name order is newest first.
-  const names = entries.map((entry) => entry.name);
-  assert.deepEqual(names, [...names].sort((left, right) => right.localeCompare(left, 'en')));
+test('a linked trash directory cannot expose or remove live recipes', async (t) => {
+  const fixture = await createContentDirectory({ recipes: { one: RECIPE } });
+  t.after(() => fixture.cleanup());
+  const paths = await resolveContentPaths({ contentDir: fixture.root });
+  await mkdir(paths.stateDir, { recursive: true });
+  await symlink(paths.recipesDir, paths.trashDir, 'junction');
+  await expectAsyncError('PATH_NOT_WRITABLE', () => listTrash(paths));
+  await expectAsyncError('PATH_NOT_WRITABLE', () => emptyTrash(paths));
+  await expectAsyncError('PATH_NOT_WRITABLE', () => removeTrashEntry(paths, 'one'));
+  await expectAsyncError('PATH_NOT_WRITABLE', () => restoreTrashEntry(paths, 'one', 'another'));
+  await expectAsyncError('PATH_NOT_WRITABLE', () => deleteRecipe(paths, 'one'));
+  assert.equal(await readFile(join(paths.recipesDir, 'one', 'recipe.md'), 'utf8'), RECIPE);
 });
 
 test('nested content is recovered intact from the trash', async (t) => {

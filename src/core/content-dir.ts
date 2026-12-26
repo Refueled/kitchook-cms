@@ -2,6 +2,7 @@ import { stat, realpath } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 import { CmsError } from './errors.ts';
 import {
+  assertRealPathWithin,
   CMS_STATE_DIR_NAME,
   INSTANCE_CONFIG_NAME,
   RECIPES_DIR_NAME,
@@ -38,6 +39,12 @@ export function requestedContentRoot(options: ResolveOptions = {}): string {
   const candidate = options.contentDir ?? env.KITCHOOK_CONTENT_DIR ?? cwd;
 
   return isAbsolute(candidate) ? candidate : resolve(cwd, candidate);
+}
+
+/** Never treat a linked directory (even one pointing at live recipes) as disposable trash. */
+export async function assertTrashPaths(paths: ContentPaths): Promise<void> {
+  await assertRealPathWithin(paths.root, paths.stateDir);
+  await assertRealPathWithin(paths.root, paths.trashDir);
 }
 
 async function requireDirectory(path: string, describe: string): Promise<void> {
@@ -87,9 +94,11 @@ export async function resolveContentPaths(options: ResolveOptions = {}): Promise
   }
 
   await requireDirectory(root, 'Content directory');
+  await assertRealPathWithin(root, join(root, INSTANCE_CONFIG_NAME));
   await requireFile(join(root, INSTANCE_CONFIG_NAME), `Instance configuration`);
 
   const recipesDir = join(root, RECIPES_DIR_NAME);
+  await assertRealPathWithin(root, recipesDir);
   await requireDirectory(recipesDir, `${RECIPES_DIR_NAME}/`);
 
   const stateDir = join(root, CMS_STATE_DIR_NAME);

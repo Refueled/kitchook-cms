@@ -111,7 +111,7 @@ test('writes outside the allowlist are refused before touching the disk', async 
   );
 });
 
-test('an existing file keeps its permission bits', async (t) => {
+test('an existing file keeps its permission bits', { skip: process.platform === 'win32' && 'Requires POSIX mode bits' }, async (t) => {
   const fixture = await createContentDirectory({ recipes: { a: '# One\n' } });
   t.after(() => fixture.cleanup());
 

@@ -22,7 +22,16 @@ export const recipeFrontmatterSchema = z
     ...recipeFrontmatterFields(z),
     image: z.string().trim().min(1).optional(),
   })
-  .strict();
+  .strict()
+  // The pinned 0.1.0 schema accepts non-web protocols. Keep links compatible
+  // with the builder until the stricter shared schema is published.
+  .refine((data) => {
+    const url = (data as RecipeFrontmatter).source?.url;
+    return url === undefined || z.url({ protocol: /^https?$/ }).safeParse(url).success;
+  }, {
+    path: ['source', 'url'],
+    message: 'Use an HTTP or HTTPS source URL.',
+  });
 
 /**
  * The validated frontmatter after defaults are applied.
@@ -279,5 +288,6 @@ export function applyFrontmatterPatch(source: string, patch: FrontmatterPatch): 
     else document.set(key, value);
   }
 
-  return renderFrontmatter(document);
+  const rendered = renderFrontmatter(document);
+  return source.includes('\r\n') ? rendered.replace(/\n/g, '\r\n') : rendered;
 }

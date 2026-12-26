@@ -38,7 +38,7 @@ import {
   type BodySection,
   type BodySectionContent,
 } from './recipe-body.ts';
-import type { ContentPaths } from './content-dir.ts';
+import { assertTrashPaths, type ContentPaths } from './content-dir.ts';
 
 const IMAGE_EXTENSION = /\.(?:avif|gif|jpe?g|png|webp)$/i;
 
@@ -147,7 +147,8 @@ export async function inspectRecipeTree(paths: ContentPaths): Promise<RecipeTree
   return { entries, problems };
 }
 
-/** Image file names already present in a recipe directory, sorted. */export async function listRecipeImages(paths: ContentPaths, slug: string): Promise<string[]> {
+/** Image file names already present in a recipe directory, sorted. */
+export async function listRecipeImages(paths: ContentPaths, slug: string): Promise<string[]> {
   const contents = await readdir(recipeDirectory(paths, slug), { withFileTypes: true });
 
   return contents
@@ -185,12 +186,44 @@ export async function writeRecipeDocument(
   return writeTextFile(paths.root, recipeDocumentPath(paths, slug), text, options);
 }
 
-export interface PatchedFrontmatter {
+interface PatchResult {
   slug: string;
-  frontmatter: FrontmatterView;
   etag: string | null;
   /** False when the patch changed nothing, in which case the file was not rewritten. */
   changed: boolean;
+}
+
+export interface PatchedFrontmatter extends PatchResult {
+  frontmatter: FrontmatterView;
+}
+
+export interface PatchedBody extends PatchResult {
+  sections: BodySection[];
+}
+
+/** All structured edits use a single snapshot and commit only the finished document. */
+async function prepareRecipePatch(paths: ContentPaths, slug: string, expectedEtag: string | null) {
+  const current = await readRecipeDocument(paths, slug);
+  // Check even for a no-op. The file store checks again before replacing the file.
+  assertUnchanged(current, expectedEtag);
+  const parts = splitRecipeDocument(current.text ?? '');
+
+  async function save(changes: { source?: string; body?: string }): Promise<PatchResult> {
+    const { source = parts.source, body = parts.body } = changes;
+    if (source === parts.source && body === parts.body) {
+      return { slug, etag: current.etag, changed: false };
+    }
+
+    const { closer } = splitSuffix(parts);
+    // One-line YAML has no internal newline to infer its style from.
+    const yaml = !parts.source.includes('\n') && parts.prefix.endsWith('\r\n')
+      ? source.replace(/\r?\n/g, '\r\n') : source;
+    const text = joinRecipeDocument(parts.prefix, yaml, closer + body);
+    const written = await writeTextFile(paths.root, current.path, text, { expectedEtag });
+    return { slug, etag: written.etag, changed: true };
+  }
+
+  return { source: parts.source, body: parts.body, save };
 }
 
 /**
@@ -209,68 +242,22 @@ export async function patchRecipeFrontmatter(
   patch: FrontmatterPatch,
   expectedEtag: string | null,
 ): Promise<PatchedFrontmatter> {
-  const path = recipeDocumentPath(paths, slug);
-  const current = await readTextFileSnapshot(path);
-
-  if (!current.exists || current.text === null) {
-    throw new CmsError('NOT_FOUND', `Recipe "${slug}" has no ${RECIPE_DOCUMENT_NAME}.`);
-  }
-
-  // Checked here for a clear error, and again inside the write so a change
-  // arriving mid-request still loses.
-  assertUnchanged(current, expectedEtag);
-
-  const parts = splitRecipeDocument(current.text);
-  const source = applyFrontmatterPatch(parts.source, patch);
+  const recipe = await prepareRecipePatch(paths, slug, expectedEtag);
+  const source = applyFrontmatterPatch(recipe.source, patch);
   const frontmatter = toFrontmatterView(parseFrontmatter(source));
-
-  if (source === parts.source) {
-    return { slug, frontmatter, etag: current.etag, changed: false };
-  }
-
-  const written = await writeTextFile(
-    paths.root,
-    path,
-    joinRecipeDocument(parts.prefix, source, parts.suffix),
-    { expectedEtag },
-  );
-
-  return { slug, frontmatter, etag: written.etag, changed: true };
-}
-
-export interface PatchedBody {
-  slug: string;
-  sections: BodySection[];
-  etag: string | null;
-  /** False when the patch changed nothing, in which case the file was not rewritten. */
-  changed: boolean;
+  return { ...(await recipe.save({ source })), frontmatter };
 }
 
 /**
- * Apply a body patch while preserving the frontmatter and every section the
- * patch does not mention.
- *
  * Sections are addressed by their position in the document. A section whose
  * shape the parser could not recognise is exposed as raw Markdown and may only
  * be edited as raw Markdown, so an edit can never silently restructure it.
  */
-export async function patchRecipeBody(
-  paths: ContentPaths,
+function applyBodyPatch(
   slug: string,
+  body: string,
   patch: Record<string, unknown>,
-  expectedEtag: string | null,
-): Promise<PatchedBody> {
-  const path = recipeDocumentPath(paths, slug);
-  const current = await readTextFileSnapshot(path);
-
-  if (!current.exists || current.text === null) {
-    throw new CmsError('NOT_FOUND', `Recipe "${slug}" has no ${RECIPE_DOCUMENT_NAME}.`);
-  }
-
-  assertUnchanged(current, expectedEtag);
-
-  const parts = splitRecipeDocument(current.text);
-  const { closer, body } = splitSuffix(parts);
+): { body: string; sections: BodySection[] } {
   const parsed = parseBody(body);
 
   const updates = new Map<number, BodySectionContent>();
@@ -278,7 +265,7 @@ export async function patchRecipeBody(
   for (const [key, value] of Object.entries(patch)) {
     const index = Number(key);
 
-    if (!Number.isInteger(index) || index < 0) {
+    if (!Number.isSafeInteger(index) || index < 0 || String(index) !== key) {
       throw new CmsError(
         'VALIDATION_FAILED',
         `Body patches are keyed by section index; received "${key}".`,
@@ -294,19 +281,37 @@ export async function patchRecipeBody(
   }
 
   const nextBody = serializeBody(parsed, updates);
+  const sections = nextBody === body ? parsed.sections : parseBody(nextBody).sections;
+  return { body: nextBody, sections };
+}
 
-  if (nextBody === body) {
-    return { slug, sections: parsed.sections, etag: current.etag, changed: false };
-  }
+/** Apply a body patch without re-rendering or validating the frontmatter. */
+export async function patchRecipeBody(
+  paths: ContentPaths,
+  slug: string,
+  patch: Record<string, unknown>,
+  expectedEtag: string | null,
+): Promise<PatchedBody> {
+  const recipe = await prepareRecipePatch(paths, slug, expectedEtag);
+  const { body, sections } = applyBodyPatch(slug, recipe.body, patch);
+  return { ...(await recipe.save({ body })), sections };
+}
 
-  const written = await writeTextFile(
-    paths.root,
-    path,
-    `${parts.prefix}${parts.source}${closer}${nextBody}`,
-    { expectedEtag },
-  );
-
-  return { slug, sections: parseBody(nextBody).sections, etag: written.etag, changed: true };
+/** Validate both halves before a single atomic replacement of recipe.md. */
+export async function patchRecipe(
+  paths: ContentPaths,
+  slug: string,
+  patch: { fields: FrontmatterPatch; sections: Record<string, unknown> },
+  expectedEtag: string | null,
+): Promise<PatchedFrontmatter & PatchedBody> {
+  const recipe = await prepareRecipePatch(paths, slug, expectedEtag);
+  // A body-only edit must not normalize even unusually formatted YAML.
+  const source = Object.keys(patch.fields).length === 0
+    ? recipe.source
+    : applyFrontmatterPatch(recipe.source, patch.fields);
+  const frontmatter = toFrontmatterView(parseFrontmatter(source));
+  const { body, sections } = applyBodyPatch(slug, recipe.body, patch.sections);
+  return { ...(await recipe.save({ source, body })), frontmatter, sections };
 }
 
 export async function writeRecipeImage(
@@ -460,8 +465,11 @@ export async function renameRecipe(
 export async function deleteRecipe(
   paths: ContentPaths,
   slug: string,
+  expectedEtag?: string | null,
 ): Promise<{ slug: string; trashPath: string }> {
   const directory = recipeDirectory(paths, slug);
+  await assertRealPathWithin(paths.root, directory);
+  await assertTrashPaths(paths);
 
   let stats;
   try {
@@ -472,6 +480,10 @@ export async function deleteRecipe(
 
   if (!stats.isDirectory()) {
     throw new CmsError('NOT_FOUND', `Recipe "${slug}" is not a directory.`);
+  }
+
+  if (expectedEtag !== undefined) {
+    assertUnchanged(await readRecipeDocument(paths, slug), expectedEtag);
   }
 
   const trashName = `${slug}-${new Date().toISOString().replace(/[:.]/g, '-')}`;

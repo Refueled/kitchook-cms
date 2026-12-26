@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import { request as httpRequest } from 'node:http';
-import { readFile, readdir, stat } from 'node:fs/promises';
+import { readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { startServer, type RunningServer } from '../src/server/server.ts';
 import { createContentDirectory, type ContentFixture, type FixtureOptions } from './fixtures.ts';
@@ -675,6 +675,22 @@ test('an update body without text is rejected', async (t) => {
   const response = await json(server, '/api/recipes/a-recipe', 'PUT', { body: 'nope' }, { 'if-match': etag });
   assert.equal(response.status, 400);
   assert.equal((await errorOf(response)).code, 'INVALID_BODY');
+});
+
+test('conditional delete refuses to trash a recipe edited since it was opened', async (t) => {
+  const { fixture, server } = await withServer(t, { recipes: { one: RICH_RECIPE } });
+  const url = '/api/recipes/one';
+  const etag = (await api(server, url)).headers.get('etag');
+  assert.ok(etag);
+  const edited = `${RICH_RECIPE}\nNew notes\n`;
+  await writeFile(recipeFile(fixture, 'one'), edited);
+  const stale = await api(server, url, { method: 'DELETE', headers: { 'if-match': etag } });
+  assert.equal(stale.status, 412);
+  assert.equal(await readFile(recipeFile(fixture, 'one'), 'utf8'), edited);
+  assert.deepEqual(await listTrashServed(server), []);
+  const current = (await api(server, url)).headers.get('etag');
+  assert.ok(current);
+  assert.equal((await api(server, url, { method: 'DELETE', headers: { 'if-match': current } })).status, 200);
 });
 
 test('deleting a recipe moves it to the manager trash', async (t) => {

@@ -9,17 +9,14 @@ import {
   parseInstanceConfig,
   writeInstanceConfig,
 } from '../core/instance-config.ts';
-import {
-  assertValidRecipeDocument,
-  readFrontmatter,
-  type FrontmatterPatch,
-} from '../core/frontmatter.ts';
+import { assertValidRecipeDocument, readFrontmatter } from '../core/frontmatter.ts';
 import { parseBody } from '../core/recipe-body.ts';
 import {
   deleteRecipe,
   deleteRecipeImage,
   inspectRecipeTree,
   listRecipeImages,
+  patchRecipe,
   patchRecipeBody,
   patchRecipeFrontmatter,
   readRecipeDocument,
@@ -87,11 +84,15 @@ export function scaffoldRecipe(slug: string, status: string): string {
   ].join('\n');
 }
 
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 function requireObjectBody(body: unknown): Record<string, unknown> {
-  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+  if (!isObject(body)) {
     throw new HttpError(400, 'INVALID_BODY', 'Request body must be a JSON object.');
   }
-  return body as Record<string, unknown>;
+  return body;
 }
 
 function withEtag(etag: string | null): Record<string, string> {
@@ -241,6 +242,22 @@ const ROUTES: Route[] = [
     },
   },
   {
+    method: 'PATCH',
+    pattern: /^\/api\/recipes\/([^/]+)$/,
+    async handler({ req, res, paths, params }) {
+      const slug = assertValidSlug(params[0]);
+      const body = requireObjectBody(await readJson(req));
+      const { fields, sections } = body;
+      if (Object.keys(body).length !== 2 || !isObject(fields) || !isObject(sections)) {
+        throw new HttpError(400, 'INVALID_BODY', 'Expected exactly "fields" and "sections" objects.');
+      }
+
+      const { expectedEtag } = readPrecondition(req, { require: true });
+      const { etag, ...result } = await patchRecipe(paths, slug, { fields, sections }, expectedEtag);
+      sendJson(res, 200, result, withEtag(etag));
+    },
+  },
+  {
     method: 'PUT',
     pattern: /^\/api\/recipes\/([^/]+)\/frontmatter$/,
     async handler({ req, res, paths, params }) {
@@ -248,17 +265,12 @@ const ROUTES: Route[] = [
       const body = requireObjectBody(await readJson(req));
       const patch = body.patch;
 
-      if (typeof patch !== 'object' || patch === null || Array.isArray(patch)) {
+      if (!isObject(patch)) {
         throw new HttpError(400, 'INVALID_BODY', 'Expected a JSON object with a "patch" object.');
       }
 
       const precondition = readPrecondition(req, { require: true });
-      const result = await patchRecipeFrontmatter(
-        paths,
-        slug,
-        patch as FrontmatterPatch,
-        precondition.expectedEtag,
-      );
+      const result = await patchRecipeFrontmatter(paths, slug, patch, precondition.expectedEtag);
 
       sendJson(
         res,
@@ -276,17 +288,12 @@ const ROUTES: Route[] = [
       const body = requireObjectBody(await readJson(req));
       const patch = body.patch;
 
-      if (typeof patch !== 'object' || patch === null || Array.isArray(patch)) {
+      if (!isObject(patch)) {
         throw new HttpError(400, 'INVALID_BODY', 'Expected a JSON object with a "patch" object.');
       }
 
       const precondition = readPrecondition(req, { require: true });
-      const result = await patchRecipeBody(
-        paths,
-        slug,
-        patch as Record<string, unknown>,
-        precondition.expectedEtag,
-      );
+      const result = await patchRecipeBody(paths, slug, patch, precondition.expectedEtag);
 
       sendJson(
         res,
@@ -317,9 +324,10 @@ const ROUTES: Route[] = [
   {
     method: 'DELETE',
     pattern: /^\/api\/recipes\/([^/]+)$/,
-    async handler({ res, paths, params }) {
+    async handler({ req, res, paths, params }) {
       const slug = assertValidSlug(params[0]);
-      sendJson(res, 200, await deleteRecipe(paths, slug));
+      const condition = readPrecondition(req, { require: false });
+      sendJson(res, 200, await deleteRecipe(paths, slug, condition.supplied ? condition.expectedEtag : undefined));
     },
   },
   {

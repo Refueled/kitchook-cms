@@ -53,6 +53,19 @@ function serializeWith(body: string, heading: string, content: BodySectionConten
   return serializeBody(parsed, new Map([[section.index, content]]));
 }
 
+test('examples and hidden headings never become editable sections', () => {
+  const text = [
+    '````md', '## Ingredients', '```', '## Notes', '````',
+    '<!--', '## Steps', '-->', 'Use `<!--` literally.',
+    '## Ingredients', '', '- Salt', '', '## Notes', '',
+    '~~~', '## Ingredients', '- example', '~~~',
+  ].join('\n');
+  const parsed = parseBody(text);
+  assert.deepEqual(parsed.sections.map(({ heading }) => heading), ['Ingredients', 'Notes']);
+  assert.equal(parsed.sections[1]?.content.kind, 'raw');
+  assert.equal(serializeBody(parsed, new Map()), text);
+});
+
 test('a canonical body parses into sections by level-two heading', () => {
   const parsed = parseBody(BODY);
 

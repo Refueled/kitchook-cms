@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { requestedContentRoot, resolveContentPaths } from '../src/core/content-dir.ts';
 import { createContentDirectory } from './fixtures.ts';
 import { expectAsyncError } from './assertions.ts';
@@ -54,9 +54,11 @@ test('an explicit directory overrides the environment variable', async (t) => {
 });
 
 test('a relative selection resolves against the working directory', () => {
-  assert.equal(requestedContentRoot({ contentDir: 'cookbook', cwd: '/base' }), '/base/cookbook');
-  assert.equal(requestedContentRoot({ contentDir: '/abs/cookbook', cwd: '/base' }), '/abs/cookbook');
-  assert.equal(requestedContentRoot({ env: {}, cwd: '/base' }), '/base');
+  const cwd = resolve('base');
+  const absolute = resolve('abs', 'cookbook');
+  assert.equal(requestedContentRoot({ contentDir: 'cookbook', cwd }), join(cwd, 'cookbook'));
+  assert.equal(requestedContentRoot({ contentDir: absolute, cwd }), absolute);
+  assert.equal(requestedContentRoot({ env: {}, cwd }), cwd);
 });
 
 test('a missing instance configuration is rejected', async (t) => {

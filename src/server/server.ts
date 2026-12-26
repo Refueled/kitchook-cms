@@ -2,7 +2,7 @@ import { createServer as createHttpServer, type Server } from 'node:http';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveContentPaths, type ResolveOptions } from '../core/content-dir.ts';
-import { buildSecurityPolicy, evaluateRequest } from './security.ts';
+import { buildSecurityPolicy, evaluateRequest, isMutating } from './security.ts';
 import { handleRequest, mapError } from './routes.ts';
 import { resolveStaticAssets } from './static.ts';
 import { sendError } from './http.ts';
@@ -65,6 +65,10 @@ export async function startServer(options: ServeOptions = {}): Promise<RunningSe
 
   let policy = buildSecurityPolicy({ hosts: [host], origins: [] });
 
+  // Atomic rename protects readers, but two tabs could both check the same
+  // ETag before either rename. Serialize mutations for this local cookbook,
+  // including directory moves. Reads never wait for the queue.
+  let writes = Promise.resolve();
   const server = createHttpServer((req, res) => {
     void (async () => {
       try {
@@ -73,7 +77,14 @@ export async function startServer(options: ServeOptions = {}): Promise<RunningSe
           sendError(res, failure.status, failure.code, failure.message);
           return;
         }
-        await handleRequest(req, res, context);
+        if (!isMutating(req.method)) {
+          await handleRequest(req, res, context);
+          return;
+        }
+        const write = writes.then(() => handleRequest(req, res, context));
+        // Report failures to their own request without poisoning later writes.
+        writes = write.catch(() => {});
+        await write;
       } catch (error) {
         const mapped = mapError(error);
         if (res.headersSent) res.end();

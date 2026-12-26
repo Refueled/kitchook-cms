@@ -57,6 +57,12 @@ test('an unclosed frontmatter block is rejected', () => {
   expectSyncError('VALIDATION_FAILED', () => splitRecipeDocument('---\ntitle: X\n\n## Body\n'));
 });
 
+test('source links must be web URLs', () => {
+  for (const url of ['not a url', 'javascript:alert(1)', 'file:///private', 'data:text/html,test']) {
+    expectSyncError('VALIDATION_FAILED', () => validateFrontmatter({ title: 'X', source: { url } }));
+  }
+});
+
 test('re-rendering unmodified source is byte-identical', () => {
   // This is the property that keeps diffs clean: an editor that reads and
   // writes without changing anything must not churn the file.

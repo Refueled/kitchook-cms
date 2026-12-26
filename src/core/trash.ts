@@ -2,7 +2,7 @@ import { lstat, readdir, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { CmsError } from './errors.ts';
 import { assertRealPathWithin, assertSafeFileName, assertValidSlug, assertWritable } from './paths.ts';
-import type { ContentPaths } from './content-dir.ts';
+import { assertTrashPaths, type ContentPaths } from './content-dir.ts';
 
 /**
  * The manager's trash holds soft-deleted recipes. Deleting a recipe moves its
@@ -30,6 +30,7 @@ const TRASH_NAME = /^(?<slug>.+)-(?<stamp>\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d
  * only ever creates safe names, so such an entry did not come from here.
  */
 export async function listTrash(paths: ContentPaths): Promise<TrashEntry[]> {
+  await assertTrashPaths(paths);
   let entries;
 
   try {
@@ -59,13 +60,16 @@ export async function listTrash(paths: ContentPaths): Promise<TrashEntry[]> {
     });
   }
 
-  // Names end with a timestamp, so descending order is newest first.
-  return result.sort((left, right) => right.name.localeCompare(left.name, 'en'));
+  return result.sort((left, right) =>
+    (right.deletedAt ?? '').localeCompare(left.deletedAt ?? '', 'en') ||
+    right.name.localeCompare(left.name, 'en'),
+  );
 }
 
 /** Permanently remove one trashed recipe. */
 export async function removeTrashEntry(paths: ContentPaths, name: string): Promise<{ name: string }> {
   const safe = assertSafeFileName(name);
+  await assertTrashPaths(paths);
   const target = join(paths.trashDir, safe);
 
   let stats;
@@ -129,6 +133,7 @@ export async function restoreTrashEntry(
   to?: string,
 ): Promise<RestoredRecipe> {
   const safe = assertSafeFileName(name);
+  await assertTrashPaths(paths);
   const source = join(paths.trashDir, safe);
 
   let stats;
@@ -153,7 +158,8 @@ export async function restoreTrashEntry(
   let existing;
   try {
     existing = await lstat(destination);
-  } catch {
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     existing = null;
   }
 

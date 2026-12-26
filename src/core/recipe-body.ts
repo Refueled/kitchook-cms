@@ -70,7 +70,7 @@ function splitLines(body: string): LineInfo[] {
       break;
     }
 
-    lines.push({ text: body.slice(start, newline), start, end: newline + 1 });
+    lines.push({ text: body.slice(start, newline).replace(/\r$/, ''), start, end: newline + 1 });
     start = newline + 1;
   }
 
@@ -159,9 +159,28 @@ export function parseBody(body: string): ParsedBody {
   const lines = splitLines(body);
   const headings: number[] = [];
 
-  lines.forEach((line, index) => {
-    if (H2.test(line.text)) headings.push(index);
-  });
+  // A heading shown in an example or hidden in a comment is not an
+  // independently editable section. Keep its original bytes with the prose.
+  let fence = '';
+  let inComment = false;
+  for (const [index, { text }] of lines.entries()) {
+    if (fence) {
+      const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(text);
+      if (close?.[1]?.startsWith(fence)) fence = '';
+      continue;
+    }
+    if (!inComment) {
+      const open = /^ {0,3}(`{3,})[^`]*$|^ {0,3}(~{3,})/.exec(text);
+      if (open) {
+        fence = open[1] ?? open[2] ?? '';
+        continue;
+      }
+      if (H2.test(text)) headings.push(index);
+    }
+    // Treat inline code as literal, not an opening comment.
+    const prose = text.replace(/(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)/g, '');
+    for (const marker of prose.matchAll(/<!--|-->/g)) inComment = marker[0] === '<!--';
+  }
 
   const firstHeading = headings[0];
   const preamble = firstHeading === undefined ? body : body.slice(0, lines[firstHeading]?.start ?? 0);
@@ -239,15 +258,17 @@ export function serializeBody(parsed: ParsedBody, updates: Map<number, BodySecti
 
   for (const section of parsed.sections) {
     const updated = updates.get(section.index);
-    output += updated === undefined ? section.raw : renderSection(section.heading, updated);
+    if (updated === undefined) {
+      output += section.raw;
+      continue;
+    }
+    const newline = section.raw.includes('\r\n') ? '\r\n' : '\n';
+    let rendered = renderSection(section.heading, updated);
+    // Only trim the separator on a final section we actually rewrote.
+    if (section === parsed.sections.at(-1)) rendered = rendered.replace(/\n+$/, '\n');
+    output += rendered.replace(/\r?\n/g, newline);
   }
-
-  // A rendered section ends with a blank line so the following section is
-  // separated from it. On the final section that becomes a stray blank line at
-  // the end of the document, so collapse it back to the single trailing newline
-  // the corpus uses. With no updates the body is returned untouched, which
-  // keeps an unedited body byte-identical.
-  return updates.size === 0 ? output : output.replace(/\n+$/, '\n');
+  return output;
 }
 
 /**

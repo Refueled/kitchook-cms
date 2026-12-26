@@ -1,5 +1,5 @@
 import { readFile, stat } from 'node:fs/promises';
-import { extname, isAbsolute, join, relative, resolve } from 'node:path';
+import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { sendBytes } from './http.ts';
 
@@ -91,7 +91,7 @@ export async function serveStatic(
   }
 
   const bytes = await readFile(target);
-  const relativeTarget = relative(assets.root, target);
+  const relativeTarget = relative(assets.root, target).split(sep).join('/');
   const cacheControl = relativeTarget.startsWith(assets.fingerprintedPrefix)
     ? 'public, max-age=31536000, immutable'
     : 'no-cache';
