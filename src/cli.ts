@@ -2,8 +2,7 @@
 import { parseArgs } from 'node:util';
 import { isCmsError } from './core/errors.ts';
 import { resolveContentPaths } from './core/content-dir.ts';
-import { readInstanceConfig } from './core/instance-config.ts';
-import { inspectRecipeTree } from './core/recipes.ts';
+import { runDoctor, type DoctorRecipeEntry } from './core/doctor.ts';
 import { startServer } from './server/server.ts';
 
 const USAGE = `kitchook-cms — local-first content manager for KitchooK! cookbooks
@@ -27,20 +26,22 @@ Options:
   -h, --help                Show this message.
 `;
 
-interface DoctorReport {
-  contentDir: string;
-  title: string;
-  description: string;
-  canonicalOrigin: string | null;
-  recipes: Array<{ slug: string; validSlug: boolean; hasDocument: boolean; images: string[] }>;
-  problems: Array<{ path: string; reason: string }>;
-  ok: boolean;
+function imageIssueLabel(imageError: string): string {
+  if (imageError.includes('is missing')) return 'MISSING image';
+  if (imageError.includes('not a regular file')) return 'INVALID image';
+  return 'UNSAFE image';
 }
 
-function summarize(entry: { hasDocument: boolean; images: string[] }): string {
+function summarize(entry: DoctorRecipeEntry): string {
   const detail = [entry.hasDocument ? 'recipe.md' : 'MISSING recipe.md'];
   if (entry.images.length > 0) {
     detail.push(`${entry.images.length} image${entry.images.length === 1 ? '' : 's'}`);
+  }
+  if (entry.frontmatterError !== null) {
+    detail.push('INVALID frontmatter');
+  }
+  if (entry.imageError !== null) {
+    detail.push(imageIssueLabel(entry.imageError));
   }
   return detail.join(', ');
 }
@@ -49,27 +50,11 @@ async function doctor(options: { contentDir?: string; json: boolean }): Promise<
   const paths = await resolveContentPaths(
     options.contentDir === undefined ? {} : { contentDir: options.contentDir },
   );
-  const { config } = await readInstanceConfig(paths);
-  const tree = await inspectRecipeTree(paths);
-
-  const ok =
-    tree.problems.length === 0 &&
-    tree.entries.length > 0 &&
-    tree.entries.every((entry) => entry.validSlug && entry.hasDocument);
-
-  const report: DoctorReport = {
-    contentDir: paths.root,
-    title: config.title,
-    description: config.description,
-    canonicalOrigin: config.canonicalOrigin ?? null,
-    recipes: tree.entries,
-    problems: tree.problems,
-    ok,
-  };
+  const report = await runDoctor(paths);
 
   if (options.json) {
     process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
-    return ok ? 0 : 1;
+    return report.ok ? 0 : 1;
   }
 
   const lines: string[] = [
@@ -82,32 +67,38 @@ async function doctor(options: { contentDir?: string; json: boolean }): Promise<
     lines.push(`Canonical origin:  ${report.canonicalOrigin}`);
   }
 
-  const invalid = tree.entries.filter((entry) => !entry.validSlug).length;
+  const invalid = report.recipes.filter((entry) => !entry.validSlug).length;
   lines.push(
     '',
-    `Recipes: ${tree.entries.length} (${tree.entries.length - invalid} valid slug${
-      tree.entries.length - invalid === 1 ? '' : 's'
+    `Recipes: ${report.recipes.length} (${report.recipes.length - invalid} valid slug${
+      report.recipes.length - invalid === 1 ? '' : 's'
     }, ${invalid} invalid)`,
   );
 
-  for (const entry of tree.entries) {
-    const status = entry.validSlug && entry.hasDocument ? 'ok  ' : 'warn';
+  for (const entry of report.recipes) {
+    const status =
+      entry.validSlug &&
+      entry.hasDocument &&
+      entry.frontmatterError === null &&
+      entry.imageError === null
+        ? 'ok  '
+        : 'warn';
     lines.push(`  ${status}  ${entry.slug.padEnd(32)} ${summarize(entry)}`);
   }
 
-  if (tree.entries.length === 0) {
+  if (report.recipes.length === 0) {
     lines.push('  (none)');
   }
 
-  if (tree.problems.length > 0) {
+  if (report.problems.length > 0) {
     lines.push('', 'Problems:');
-    for (const problem of tree.problems) {
+    for (const problem of report.problems) {
       lines.push(`  - ${problem.path}: ${problem.reason}`);
     }
   }
 
   process.stdout.write(`${lines.join('\n')}\n`);
-  return ok ? 0 : 1;
+  return report.ok ? 0 : 1;
 }
 
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '::1']);
