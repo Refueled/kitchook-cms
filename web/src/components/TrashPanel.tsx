@@ -143,7 +143,13 @@ export function TrashPanel({
   return (
     <details className="trash">
       <summary>
+        <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7" />
+        </svg>
         Trash ({entries.length})
+        <svg className="icon trash__chevron" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="m6 15 6-6 6 6" />
+        </svg>
       </summary>
 
       {notice !== undefined && <NoticeBanner notice={notice} onDismiss={onDismissNotice} />}
@@ -160,7 +166,7 @@ export function TrashPanel({
               return (
                 <li className="trash__item" key={entry.name}>
                   <div className="trash__row">
-                    <span className="trash__slug mono">{entry.slug}</span>
+                    <span className="trash__slug mono" title={entry.slug}>{entry.slug}</span>
                     <span className="trash__time">{formatDeletedAt(entry.deletedAt)}</span>
                   </div>
 
@@ -197,7 +203,7 @@ export function TrashPanel({
                     )}
                     <button
                       type="button"
-                      className="icon-button"
+                      className="icon-button icon-button--danger"
                       disabled={busy}
                       aria-label={`Permanently delete ${entry.slug}`}
                       title={`Permanently delete ${entry.slug}`}
@@ -271,7 +277,7 @@ export function TrashPanel({
 
           <button
             type="button"
-            className="button"
+            className="button button--danger button--compact"
             disabled={busy}
             onClick={onEmpty}
           >
@@ -279,7 +285,7 @@ export function TrashPanel({
           </button>
 
           <p className="field__hint">
-            Permanently deletes it. Only your Git history can bring it back.
+            This permanently deletes every recipe in Trash.
           </p>
         </>
       )}

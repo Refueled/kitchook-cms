@@ -80,6 +80,27 @@ afterEach(() => {
 });
 
 describe('App', () => {
+  test('browsing the library and returning to the same recipe preserves unsaved edits', async () => {
+    const { request } = await renderApp();
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Roasted tomato soup' } });
+    fireEvent.click(button('Library'));
+    expect(button('Editor').getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(button(/Tomato soup/));
+    expect(button('Library').getAttribute('aria-expanded')).toBe('false');
+    expect(screen.getByLabelText('Title')).toHaveProperty('value', 'Roasted tomato soup');
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  test('jumping to a metadata section moves focus without reloading the draft', async () => {
+    const { request } = await renderApp();
+    const target = document.getElementById('source')!;
+    target.scrollIntoView = vi.fn();
+    fireEvent.change(screen.getByLabelText('Jump to section'), { target: { value: 'source' } });
+    expect(document.activeElement).toBe(target);
+    expect(target.scrollIntoView).toHaveBeenCalledOnce();
+    expect(request).not.toHaveBeenCalled();
+  });
+
   test('loads trash on startup and restores an occupied slug under a new name', async () => {
     const { cookbook, request } = await renderApp([trashed]);
     fireEvent.click(screen.getByText('Trash (1)'));

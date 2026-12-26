@@ -99,7 +99,10 @@ npm run cms -- serve --content-dir ../my-cookbook
 1. Open the local CMS on `127.0.0.1`, choose **Import scan**, and drop a JPEG, PNG, TIFF or PDF (one complete recipe, up to 16 MiB). Multiple pages in a single file are supported.
 2. Enter a trusted API base including its version prefix (for example `https://api.openai.com/v1`), a vision model ID and a bearer key. The endpoint must accept OpenAI-compatible `/chat/completions` requests with PNG data URLs. HTTPS is required except on numeric loopback addresses. **Test vision** uses a generated image only.
 3. Confirm upload and choose **Extract recipe**. A fresh image-reading challenge must pass before any page is sent. Budget for one check plus one request per page. The provider can see all visible content and may retain it. Cancellation cannot recall sent pages or reverse charges.
-4. Compare the draft with each original page, not just the model's transcription. Correct quantities, steps and any omissions. Verify the result and choose **Create draft**. Existing slugs cannot be overwritten. The normal editor opens the new recipe; publishing is a separate decision.
+4. Compare the draft with each original page, not just the model's transcription. Check fractions, duplicated ingredients, temperatures, servings and times. Review the description, attribution and HTTP(S) source URL. Printed values are editable; suggested tags, categories and difficulty are **not** added unless you accept them. Missing information can be filled in manually.
+5. Verify the result and choose **Create draft**. Existing slugs cannot be overwritten. The normal editor opens the new recipe; publishing is a separate decision. Equipment and nutrition become Markdown sections, and cooling time goes in Notes. The original scan is not used as a cover image.
+
+For PDFs with selectable text, the companion can compare a limited set of quantities and metadata locally and flag discrepancies. It does not send embedded text to the provider or use it to overwrite the draft. Scanned PDFs may have no usable text layer. Always check the rendered pages, even when there are no warnings.
 
 The key is entered per dialog, not persisted in CMS settings or passed on a command line. Only the base and model are remembered in the current tab's memory. The local bridge uses a temporary workspace, not your cookbook. No scan, key, transcript or provider response is attached to the saved Markdown. Keep your own originals; use the ingest CLI instead if you need persistent provenance records. The importer runs one job at a time with a five-minute timeout and does not block ordinary saves.
 
@@ -226,7 +229,7 @@ build. Pass an explicit `status` to override that.
 
 ## The interface
 
-`web/` is an independent React and Vite package that talks to the local API. It inherits its design tokens, fonts, and focus behaviour from the published [`@kitchook/brand`](https://www.npmjs.com/package/@kitchook/brand) package, so it matches the rest of the product by construction rather than by copied CSS.
+`web/` is an independent React and Vite package that talks to the local API. It uses the published [`@kitchook/brand`](https://www.npmjs.com/package/@kitchook/brand) package for self-hosted fonts and focus behaviour. The recipe studio preview layers its own colors, typography and control sizing over the package defaults.
 
 ### Developing
 
