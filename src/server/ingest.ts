@@ -3,6 +3,7 @@ import { accessSync, constants, mkdtempSync, statSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, parse, resolve } from 'node:path';
+import { RECIPE_DIFFICULTIES } from '@kitchook/recipe-schema';
 import { z } from 'zod';
 import { HttpError } from './http.ts';
 
@@ -101,6 +102,54 @@ const errorResult = z.object({
   error: z.object({ code: z.string(), message: z.string() }),
 });
 const sourceLine = z.object({ sourceText: z.string() });
+
+// Review fields occupy one line, including the ones destined for Markdown.
+export const scanLine = z.string().max(4096).refine(value => !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value));
+const scanText = scanLine.trim();
+const items = z.array(scanText).transform(values => values.filter(Boolean));
+const minutes = z.int().nonnegative();
+const sourceUrl = scanText.refine(value => {
+  if (!value) return true;
+  // Require an explicit authority with no userinfo, even an empty `@`.
+  // URL alone would accept and repair e.g. https:host or backslashes.
+  const authority = /^https?:\/\/([^/?#]+)/i.exec(value)?.[1];
+  return !!authority && !authority.includes('@') && !/[\s\\]/.test(value) && URL.canParse(value);
+});
+const metadata = z.object({
+  description: scanText,
+  tags: items,
+  categories: items,
+  cuisine: items,
+  meal: items,
+  prepMinutes: minutes,
+  cookMinutes: minutes,
+  totalMinutes: minutes,
+  servings: scanText,
+  difficulty: scanText.pipe(z.enum(['', ...RECIPE_DIFFICULTIES])),
+  sourceName: scanText,
+  sourceUrl,
+  equipment: items,
+  nutrition: items,
+  coolingTime: scanText,
+}).partial();
+const suggestions = metadata.pick({ tags: true, categories: true, difficulty: true });
+
+function omitEmpty<T extends Record<string, unknown>>(fields: T): T | undefined {
+  for (const [key, value] of Object.entries(fields)) {
+    if (value === '' || (Array.isArray(value) && !value.length)) delete fields[key];
+  }
+  return Object.keys(fields).length ? fields : undefined;
+}
+
+// Older bridges emitted nulls for missing fields. Normalize those only at
+// this boundary, not inside lists or in a reviewed draft.
+const bridgeMetadata = z.preprocess(value => {
+  if (value === null) return {};
+  if (typeof value !== 'object' || Array.isArray(value)) return value;
+  return Object.fromEntries(Object.entries(value).filter(([, field]) => field !== null));
+}, metadata).transform(omitEmpty);
+export const draftMetadata = metadata.strict().transform(omitEmpty);
+
 // Project only the fields used by ScanResult, not arbitrary provider metadata.
 const extractResult = z.strictObject({
   ok: z.literal(true),
@@ -117,6 +166,12 @@ const extractResult = z.strictObject({
     instructions: z.array(sourceLine),
     notes: z.array(z.string()),
     warnings: z.array(z.string()),
+    metadata: bridgeMetadata.optional(),
+    suggestions: suggestions.transform(omitEmpty).optional(),
+  }).transform(recipe => {
+    if (!recipe.metadata) delete recipe.metadata;
+    if (!recipe.suggestions) delete recipe.suggestions;
+    return recipe;
   }),
 });
 

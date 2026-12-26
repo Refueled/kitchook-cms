@@ -161,6 +161,68 @@ test('extract validates and projects the review fields across split UTF-8 chunks
   assert.deepEqual(await result, scan);
 });
 
+test('extract projects flattened metadata and keeps suggestions separate and review-only', async (t) => {
+  const { last } = fixture(t);
+  const metadata = {
+    description: 'Custard', tags: ['sweet'], categories: ['Desserts'], cuisine: ['French'], meal: ['Dinner'],
+    prepMinutes: 0, cookMinutes: 20, totalMinutes: 50, servings: 'Makes 4', difficulty: 'medium',
+    sourceName: 'Book', sourceUrl: 'https://example.org/crème', equipment: ['Ramekins'],
+    nutrition: ['Protein: 5 g'], coolingTime: '30 minutes',
+  };
+  const suggestions = { tags: ['baked'], categories: ['Puddings'], difficulty: 'hard' };
+  const result = runIngest(extract, new AbortController().signal);
+  await last().child.finish(JSON.stringify({ ...scan, recipe: {
+    ...scan.recipe,
+    metadata: { ...metadata, tags: [' sweet ', ''], status: 'active', evidence: { raw: 'diagnostic' } },
+    suggestions: { ...suggestions, equipment: ['Oven'], description: 'Not an allowed suggestion' },
+  } }));
+  assert.deepEqual(await result, { ...scan, recipe: { ...scan.recipe, metadata, suggestions } });
+});
+
+test('extract omits empty fields and objects without removing required empty lists', async (t) => {
+  const { last } = fixture(t);
+  const result = runIngest(extract, new AbortController().signal);
+  await last().child.finish(JSON.stringify({ ...scan, recipe: {
+    ...scan.recipe,
+    metadata: { description: ' ', sourceUrl: '', tags: [], nutrition: [' '], other: 'ignored' },
+    suggestions: { tags: [], categories: [''], debug: 'ignored' },
+  } }));
+  assert.deepEqual(await result, scan);
+});
+
+test('extract treats legacy null metadata as absent while keeping populated fields and zero minutes', async (t) => {
+  const { last } = fixture(t);
+  const legacy = {
+    aliases: [], tags: [], categories: [], cuisine: [], meal: [], prepMinutes: null,
+    cookMinutes: null, totalMinutes: null, servings: null, difficulty: null,
+  };
+  for (const [metadata, expected] of [
+    [null, scan.recipe],
+    [legacy, scan.recipe],
+    [{ ...legacy, prepMinutes: 0, tags: ['sweet'] }, { ...scan.recipe, metadata: { prepMinutes: 0, tags: ['sweet'] } }],
+  ] as const) {
+    const result = runIngest(extract, new AbortController().signal);
+    await last().child.finish(JSON.stringify({ ...scan, recipe: { ...scan.recipe, metadata } }));
+    assert.deepEqual(await result, { ...scan, recipe: expected });
+  }
+});
+
+test('extract rejects malformed, unsafe and credential-bearing metadata or suggestions', async (t) => {
+  const { last } = fixture(t);
+  for (const fields of [
+    { metadata: [] }, { metadata: { tags: [null] } }, { metadata: { description: { value: 'Custard' } } },
+    { metadata: { prepMinutes: '5' } }, { metadata: { equipment: [42] } },
+    { metadata: { sourceUrl: 'javascript:alert(1)' } }, { metadata: { sourceUrl: 'https://a:b@example.org' } },
+    { metadata: { nutrition: ['Salt\n## Other'] } }, { metadata: { sourceName: secret } },
+    { suggestions: [] }, { suggestions: { difficulty: 'expert' } }, { suggestions: { tags: 'baked' } },
+    { suggestions: { categories: [secret] } },
+  ]) {
+    const result = assert.rejects(runIngest(extract, new AbortController().signal), failure(502, 'INGEST_INVALID_RESPONSE'));
+    await last().child.finish(JSON.stringify({ ...scan, recipe: { ...scan.recipe, ...fields } }));
+    await result;
+  }
+});
+
 test('rejects partial, malformed, mismatched, and credential-bearing results', async (t) => {
   const { last } = fixture(t);
   const cases: Array<[typeof check, string | Buffer, number]> = [
