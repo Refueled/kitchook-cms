@@ -74,8 +74,18 @@ function bridgeError(code: unknown): HttpError {
       return new HttpError(503, code, 'Check the provider, model, API key and ingest installation.');
     case 'VISION_PROBE_FAILED':
       return new HttpError(502, code, 'The model could not read the test image. No recipe was uploaded. Choose a vision-capable model and try again.');
+    case 'VISION_NO_RECIPE':
+      return new HttpError(502, code, 'The model did not identify a single readable recipe on a page. Select pages for one recipe, excluding covers and blank pages, and try again.');
+    case 'VISION_MULTIPLE_RECIPES':
+      return new HttpError(502, code, 'The selected pages appear to contain multiple recipes with different titles. Split the PDF into separate recipes and try again.');
+    case 'VISION_INCOMPLETE':
+      return new HttpError(502, code, 'The model could not find a complete recipe (title, ingredients, and steps) across the selected pages. Include all pages of the recipe and try again.');
+    case 'VISION_EVIDENCE':
+      return new HttpError(502, code, 'The model response did not match the page transcription. Try again or choose a different vision model.');
+    case 'VISION_TRUNCATED':
+      return new HttpError(502, code, 'The model response was cut off by the provider output limit. Raise the output token limit or try a shorter page.');
     case 'VISION_RECIPE_INVALID':
-      return new HttpError(502, code, 'The model returned an incomplete or malformed recipe or lacked evidence for it. Try a clearer scan showing the full recipe.');
+      return new HttpError(502, code, 'The model returned malformed recipe output. Use a JSON-capable vision model or try again.');
     case 'VISION_ERROR':
       return new HttpError(502, code, 'Check the provider API key, model, quota and connection, then try again.');
     case 'ARTIFACT_CORRUPTION':

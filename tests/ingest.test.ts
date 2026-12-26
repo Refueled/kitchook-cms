@@ -89,7 +89,12 @@ function failure(status: number, code: string) {
     assert.ok(!error.message.includes(secret));
     assert.ok(!error.message.includes('raw diagnostic'));
     if (code === 'VISION_PROBE_FAILED') assert.match(error.message, /No recipe was uploaded/);
-    if (code === 'VISION_RECIPE_INVALID') assert.match(error.message, /clearer scan showing the full recipe/);
+    if (code === 'VISION_NO_RECIPE') assert.match(error.message, /excluding covers and blank pages/);
+    if (code === 'VISION_MULTIPLE_RECIPES') assert.match(error.message, /different titles.*Split the PDF/i);
+    if (code === 'VISION_INCOMPLETE') assert.match(error.message, /title, ingredients, and steps/);
+    if (code === 'VISION_EVIDENCE') assert.match(error.message, /transcription/);
+    if (code === 'VISION_TRUNCATED') assert.match(error.message, /output limit.*shorter page/i);
+    if (code === 'VISION_RECIPE_INVALID') assert.match(error.message, /malformed.*JSON-capable vision model/i);
     assert.equal(error.cause, undefined);
     return true;
   };
@@ -180,7 +185,9 @@ test('only known bridge errors have specific messages; diagnostics never pass th
     ['UNSAFE_INPUT', 10, 422], ['UNSUPPORTED_INPUT', 11, 415], ['MALFORMED_INPUT', 12, 422],
     ['LIMIT_EXCEEDED', 13, 413], ['PROCESSING_TIMEOUT', 14, 504], ['CONFIGURATION_ERROR', 20, 503],
     ['ARTIFACT_CORRUPTION', 21, 502], ['VISION_ERROR', 22, 502], ['VISION_PROBE_FAILED', 22, 502],
-    ['VISION_RECIPE_INVALID', 22, 502], [secret, 70, 502],
+    ['VISION_NO_RECIPE', 22, 502], ['VISION_MULTIPLE_RECIPES', 22, 502], ['VISION_INCOMPLETE', 22, 502],
+    ['VISION_EVIDENCE', 22, 502], ['VISION_TRUNCATED', 22, 502], ['VISION_RECIPE_INVALID', 22, 502],
+    [secret, 70, 502],
   ];
   for (const [code, exit, status] of codes) {
     const expected = failure(status, code === secret ? 'INGEST_FAILED' : code);
