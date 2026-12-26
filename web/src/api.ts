@@ -109,8 +109,11 @@ export function replaceRecipe(
   });
 }
 
-export function deleteRecipe(slug: string): Promise<Envelope<{ slug: string; trashPath: string }>> {
-  return send(`/api/recipes/${encodeURIComponent(slug)}`, { method: 'DELETE' });
+export function deleteRecipe(slug: string, etag: string): Promise<Envelope<{ slug: string; trashPath: string }>> {
+  return send(`/api/recipes/${encodeURIComponent(slug)}`, {
+    method: 'DELETE',
+    headers: { 'if-match': etag },
+  });
 }
 
 export interface RenameResult {
@@ -145,43 +148,20 @@ export interface PatchResult {
   changed: boolean;
 }
 
-export function patchFrontmatter(
+/** Validate and write the entire structured edit in one operation. */
+export function patchRecipe(
   slug: string,
-  patch: Record<string, unknown>,
+  fields: Record<string, unknown>,
+  sections: Record<string, BodySectionContent>,
   etag: string | null,
-): Promise<Envelope<PatchResult>> {
-  return send<PatchResult>(`/api/recipes/${encodeURIComponent(slug)}/frontmatter`, {
-    method: 'PUT',
+): Promise<Envelope<PatchResult & { sections: BodySection[] }>> {
+  return send(`/api/recipes/${encodeURIComponent(slug)}`, {
+    method: 'PATCH',
     headers: {
       'content-type': 'application/json',
       ...(etag === null ? {} : { 'if-match': etag }),
     },
-    body: JSON.stringify({ patch }),
-  });
-}
-
-export interface BodyPatchResult {
-  slug: string;
-  sections: BodySection[];
-  changed: boolean;
-}
-
-/**
- * Patch body sections, keyed by section index. Only the sections included are
- * rewritten; every other section keeps its original text.
- */
-export function patchBody(
-  slug: string,
-  patch: Record<string, BodySectionContent>,
-  etag: string | null,
-): Promise<Envelope<BodyPatchResult>> {
-  return send<BodyPatchResult>(`/api/recipes/${encodeURIComponent(slug)}/body`, {
-    method: 'PUT',
-    headers: {
-      'content-type': 'application/json',
-      ...(etag === null ? {} : { 'if-match': etag }),
-    },
-    body: JSON.stringify({ patch }),
+    body: JSON.stringify({ fields, sections }),
   });
 }
 
@@ -247,4 +227,26 @@ export function restoreTrashEntry(
 /** Permanently remove everything in the trash. */
 export function emptyTrash(): Promise<Envelope<{ removed: number }>> {
   return send('/api/trash', { method: 'DELETE' });
+}
+
+export interface CookbookConfig {
+  title: string;
+  description: string;
+  canonicalOrigin?: string;
+}
+
+export function fetchConfig(signal?: AbortSignal): Promise<Envelope<{ config: CookbookConfig }>> {
+  return send('/api/config', { signal: signal ?? null });
+}
+
+/** This replaces the entire configuration, so a prior version is mandatory. */
+export function saveConfig(
+  config: CookbookConfig,
+  etag: string,
+): Promise<Envelope<{ config: CookbookConfig }>> {
+  return send('/api/config', {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json', 'if-match': etag },
+    body: JSON.stringify({ config }),
+  });
 }

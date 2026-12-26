@@ -130,7 +130,7 @@ Recipes: 5 (5 valid slugs, 0 invalid)
   ok    chocolate-chip-cookies           recipe.md
 ```
 
-`doctor` reports the instance configuration, every recipe directory, and anything the manager refuses to interpret — a stray file directly in `recipes/`, a symbolic link, a directory whose name is not a valid slug, or a missing `recipe.md`. It exits non-zero when the collection has problems, so it can gate automation. Add `--json` for machine-readable output.
+`doctor` reports the instance configuration, every recipe directory, and anything the manager refuses to interpret — a stray file directly in `recipes/`, a symbolic link, a directory whose name is not a valid slug, or a missing `recipe.md`. It also validates frontmatter (including HTTP/HTTPS source links) and checks that referenced images are regular, unlinked files with matching names and casing. JSON recipe entries include `frontmatterError` and `imageError`. It exits non-zero when the collection has problems, so it can gate automation. Add `--json` for machine-readable output.
 
 ## HTTP API
 
@@ -151,6 +151,7 @@ npm run cms -- serve --content-dir ../my-cookbook
 | `POST` | `/api/recipes` | Create a recipe from a slug, with an optional `text` and `status`. |
 | `GET` | `/api/recipes/:slug` | Recipe Markdown, parsed frontmatter, body sections, and image names. |
 | `PUT` | `/api/recipes/:slug` | Replace a recipe's Markdown wholesale; validated before writing. |
+| `PATCH` | `/api/recipes/:slug` | Apply `{ "fields": {...}, "sections": {...} }` in one write. Both maps are required; either can be empty. |
 | `PUT` | `/api/recipes/:slug/frontmatter` | Patch named frontmatter fields. |
 | `PUT` | `/api/recipes/:slug/body` | Patch body sections, keyed by section index. |
 | `POST` | `/api/recipes/:slug/rename` | Rename the recipe slug, which changes its published URL. |
@@ -165,19 +166,19 @@ npm run cms -- serve --content-dir ../my-cookbook
 
 ### Concurrency
 
-Every read returns an `ETag`. A write must carry a precondition:
+Recipe and configuration reads return an `ETag`. Send a precondition when editing:
 
 - `If-Match: <etag>` updates only if the file still matches what was read.
 - `If-None-Match: *` creates only if the target does not exist.
 
-A write that carries neither is refused with `428 Precondition Required`, so a lost
-update cannot happen by omission. A file that changed underneath the caller is
-refused with `412 Precondition Failed` and left untouched.
+Recipe and configuration updates without a precondition return `428 Precondition Required`. A stale `If-Match` returns `412 Precondition Failed` and leaves the file untouched. The editor also sends `If-Match` when moving a recipe to trash; this header remains optional for older delete clients.
+
+One running CMS server serializes writes, so two tabs submitting changes against the same version cannot both replace it. This is not a filesystem lock across independent servers or external tools. Run one server per cookbook.
 
 Every write is validated before it reaches disk. A frontmatter patch is checked
 against the contract after the patch is applied, a body patch is checked for the
 section's shape, and a whole-document write must parse and satisfy the contract.
-A raw edit therefore cannot commit a file the generator would reject.
+The form submits both maps together: if a section is invalid, no frontmatter changes are written either. Use `doctor` and a cookbook build to check references and assets.
 
 ### Request security
 
@@ -221,6 +222,7 @@ The server serves the built assets at the same origin as the API and falls back 
 
 ### What it does
 
+- Edits the cookbook title, description and optional canonical origin from **Settings** without leaving the current recipe.
 - Lists recipes with search and a status filter, surfacing anything the manager will not interpret (a stray file in `recipes/`, a symbolic link, an invalid slug, a missing or invalid `recipe.md`).
 - Edits every frontmatter field through structured controls: title, description, status, difficulty, favourite, servings, the three minute fields, tags, categories, cuisine, meal, aliases, image, source, and the two dates.
 - Edits the recipe body as structure rather than prose: ingredient groups and items, instruction groups and steps, and notes or variations as lists. Items can be added, removed, and reordered.
@@ -245,10 +247,10 @@ The generator treats Markdown as canonical and reads only ingredients from it, s
 
 A section is only offered as structure when every line matches that shape. A heading that looks like ingredients but holds prose, or a list with indented nesting, falls back to raw Markdown and is labelled as such in the interface. This is why `Optional Ingredients` in a real cookbook — which the generator does read for search — is never silently turned into a bullet list.
 
-### What it does not do yet
+### Edit history and limitations
 
 - Renaming has no companion for existing links. Recipe aliases feed search only, so nothing in the content preserves a link to a previous URL.
-- There is no undo history. The trash covers deleted recipes, and Git covers everything else.
+- **Undo** and **Redo** cover the last 50 unsaved form edits, including item removal and reordering. Loading, reverting, switching modes or saving starts a new history. Plain text uses the browser's undo controls. Disk operations such as image deletion and previous saves are not in this history; use trash for deleted recipes and Git for saved versions.
 
 ### Why the diffs stay small
 
@@ -258,7 +260,7 @@ Body saves work the same way at section granularity: only sections whose content
 
 Two YAML defaults would otherwise churn every file: folding long values at 80 columns, and appending a trailing newline. Both are disabled, which makes re-rendering unmodified source byte-identical. A save that changes one field changes exactly one line, and a save that changes nothing does not rewrite the file at all.
 
-When a file changes underneath you, the save is refused rather than silently clobbering. Because every write is a patch, saving again merges your changes on top of the newer version instead of discarding either side.
+If another editor saved first, the form retries once only when the fields you edited are unchanged and, for section edits, the body is unchanged. A changed body can move section indexes. For overlapping edits or a stale plain-text save, copy your edits, **Revert** to load the latest file, then merge them manually.
 
 ### Editing modes
 
@@ -297,6 +299,7 @@ src/core/
   paths.ts            Slug and file-name rules, containment, write allowlist.
   content-dir.ts      Content-directory resolution and structural validation.
   atomic-write.ts     Temporary-file-and-rename replacement.
+  doctor.ts           Read-only frontmatter and image reference checks.
   file-store.ts       Entity tags, conflict detection, text and binary writes.
   instance-config.ts  Strict instance-configuration validation and serialization.
   frontmatter.ts      Frontmatter split, validation, patching, and the form view.

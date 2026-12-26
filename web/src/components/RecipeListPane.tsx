@@ -12,7 +12,7 @@ interface Props {
   notices: Partial<Record<NoticeScope, Notice>>;
   onSelect: (slug: string) => void;
   onCreate: (slug: string) => void;
-  onRestoreTrashEntry: (name: string) => void;
+  onRestoreTrashEntry: (name: string, to?: string) => void;
   onRemoveTrashEntry: (name: string) => void;
   onEmptyTrash: () => void;
   onDismissNotice: (scope: NoticeScope) => void;
@@ -148,6 +148,7 @@ export function RecipeListPane({
               type="button"
               className="recipe-item"
               aria-current={selected === recipe.slug}
+              disabled={busy}
               onClick={() => onSelect(recipe.slug)}
             >
               <span className="recipe-item__top">
@@ -204,6 +205,7 @@ export function RecipeListPane({
         notice={notices.trash}
         onDismissNotice={() => onDismissNotice('trash')}
         onRestore={onRestoreTrashEntry}
+        onRestoreAs={onRestoreTrashEntry}
         onRemove={onRemoveTrashEntry}
         onEmpty={onEmptyTrash}
       />

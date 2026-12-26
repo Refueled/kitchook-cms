@@ -1,5 +1,5 @@
 import { buildPatch, type FormError, type RecipeFormState } from './form.ts';
-import type { BodySection, BodySectionContent } from './types.ts';
+import type { BodySection, BodySectionContent, RecipeDetail } from './types.ts';
 
 /**
  * The decision of what a save would do, separated from the request that carries
@@ -45,6 +45,23 @@ export type SavePlan =
       fields: Record<string, unknown>;
       sections: Record<string, BodySectionContent>;
     };
+
+/** A stale patch can be retried only while all of its targets still match.
+ * Section keys are positions, so any body change can invalidate them. */
+export function canRebasePatch(
+  plan: Extract<SavePlan, { kind: 'patch' }>,
+  original: Pick<RecipeDetail, 'frontmatter' | 'body'>,
+  latest: Pick<RecipeDetail, 'frontmatter' | 'body'>,
+): boolean {
+  const before = original.frontmatter;
+  const after = latest.frontmatter;
+  if (!before || !after) return false;
+  if (Object.keys(plan.sections).length && original.body !== latest.body) return false;
+  return Object.keys(plan.fields).every((key) => {
+    const field = key as keyof typeof before;
+    return Object.hasOwn(before, field) && JSON.stringify(before[field]) === JSON.stringify(after[field]);
+  });
+}
 
 /** Only sections whose content differs are returned, keyed by section index. */
 export function computeBodyPatch(

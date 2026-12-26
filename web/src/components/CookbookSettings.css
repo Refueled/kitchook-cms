@@ -1,0 +1,41 @@
+.button.cookbook-settings__trigger {
+  min-height: var(--icon-size);
+  flex: none;
+}
+
+.cookbook-settings {
+  width: min(32rem, calc(100% - 2rem));
+  max-height: calc(100% - 2rem);
+  overflow: auto;
+  padding: clamp(1rem, 4vw, 1.5rem);
+  border: var(--border-width) solid var(--ink);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 5px 5px 0 var(--shadow);
+}
+
+.cookbook-settings::backdrop {
+  background: rgb(0 0 0 / 45%);
+}
+
+.cookbook-settings__heading,
+.cookbook-settings__actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.cookbook-settings__heading .section__title {
+  margin: 0;
+  font-size: 1.25rem;
+}
+
+.cookbook-settings .notice {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.cookbook-settings__actions > :first-child {
+  margin-inline-end: auto;
+}

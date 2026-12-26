@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import {
   ApiError,
   createRecipe,
@@ -10,8 +10,7 @@ import {
   fetchRecipes,
   fetchTrash,
   imageUrl,
-  patchBody,
-  patchFrontmatter,
+  patchRecipe,
   removeTrashEntry,
   renameRecipe,
   replaceRecipe,
@@ -19,9 +18,11 @@ import {
   uploadImage,
 } from './api.ts';
 import { toFormState, type FormError, type RecipeFormState } from './form.ts';
+import { draftHistory, emptyHistory, type Draft } from './history.ts';
 import { planModeSwitch } from './mode.ts';
-import { describePlan, hasPendingChanges, planSave } from './save.ts';
+import { canRebasePatch, describePlan, hasPendingChanges, planSave } from './save.ts';
 import type { BodySection, CookbookInfo, RecipeDetail, RecipeList, TrashEntry } from './types.ts';
+import { CookbookSettings } from './components/CookbookSettings.tsx';
 import { BodyEditor } from './components/BodyEditor.tsx';
 import { FrontmatterEditor } from './components/FrontmatterEditor.tsx';
 import { NoticeBanner, type Notice, type NoticeScope } from './components/NoticeBanner.tsx';
@@ -47,14 +48,20 @@ export default function App() {
   const [selected, setSelected] = useState<string | null>(null);
   const [detail, setDetail] = useState<RecipeDetail | null>(null);
   const [etag, setEtag] = useState<string | null>(null);
-  const [form, setForm] = useState<RecipeFormState | null>(null);
+  const [history, dispatch] = useReducer(draftHistory, emptyHistory);
+  const { form, sections } = history.present;
   const [initial, setInitial] = useState<RecipeFormState | null>(null);
-  const [sections, setSections] = useState<BodySection[] | null>(null);
+  function edit(changes: Partial<Draft>): void {
+    const control = document.activeElement;
+    const typing = control?.matches('textarea, input:is([type="text"], [type="number"], [type="url"], :not([type]))')
+      ? { control, time: performance.now() } : null;
+    dispatch({ type: 'edit', changes, typing });
+  }
   const [initialSections, setInitialSections] = useState<BodySection[] | null>(null);
   const [repairText, setRepairText] = useState<string | null>(null);
   const [rawMode, setRawMode] = useState(false);
   const [trash, setTrash] = useState<TrashEntry[]>([]);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(true);
   /**
    * One message per place, not one for the whole app. An upload failure stays in
    * the images section instead of appearing at the top of a long editor where it
@@ -97,19 +104,18 @@ export default function App() {
     setEtag(tag);
 
     const state = data.frontmatter === null ? null : toFormState(data.frontmatter);
-    setForm(state);
+    dispatch({ type: 'load', draft: { form: state, sections: data.sections } });
     setInitial(state);
-    setSections(data.sections);
     setInitialSections(data.sections);
     setRepairText(data.text);
   }, []);
 
   const openRecipe = useCallback(
     async (slug: string): Promise<void> => {
+      // Switch identity and document together, never on a failed read.
+      const { data, etag: tag } = await fetchRecipe(slug);
       setSelected(slug);
       clearRecipeNotices();
-
-      const { data, etag: tag } = await fetchRecipe(slug);
       applyDetail(data, tag);
     },
     [applyDetail, clearRecipeNotices],
@@ -120,10 +126,11 @@ export default function App() {
 
     void (async () => {
       try {
-        const [health, recipes] = await Promise.all([fetchInfo(), fetchRecipes(), fetchTrash()]);
+        const [health, recipes, trashed] = await Promise.all([fetchInfo(), fetchRecipes(), fetchTrash()]);
         if (cancelled) return;
 
         setInfo(health.data);
+        setTrash(trashed.data.entries);
         setList(recipes.data);
 
         const first =
@@ -133,6 +140,8 @@ export default function App() {
         if (first !== undefined) await openRecipe(first.slug);
       } catch (error) {
         if (!cancelled) setFatal(messageOf(error));
+      } finally {
+        if (!cancelled) setBusy(false);
       }
     })();
 
@@ -168,6 +177,33 @@ export default function App() {
 
   const dirty = hasPendingChanges(plan);
 
+  useEffect(() => {
+    if (!dirty) return;
+    function warn(event: BeforeUnloadEvent): void {
+      event.preventDefault();
+      event.returnValue = true;
+    }
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
+
+  function canDiscard(): boolean {
+    return !dirty || window.confirm(`Discard unsaved edits to "${selected}"?`);
+  }
+
+  async function loadEditor(slug: string, nextRaw?: boolean): Promise<void> {
+    if (busy || (nextRaw === undefined && !canDiscard())) return;
+    setBusy(true);
+    try {
+      await openRecipe(slug);
+      if (nextRaw !== undefined) setRawMode(nextRaw);
+    } catch (error) {
+      showNotice('recipes', { kind: 'error', title: `Could not open ${slug}`, detail: messageOf(error) });
+    } finally {
+      setBusy(false);
+    }
+  }
+
   /**
    * Field-level problems with what is currently typed, so the control can be
    * marked where it is rather than only in the summary at the top.
@@ -200,20 +236,18 @@ export default function App() {
     setBusy(true);
 
     try {
-      // The entity tag rotates after each write, so a second write must use the
-      // tag returned by the first.
-      let currentEtag = etag;
-
       if (plan.kind === 'document') {
-        await replaceRecipe(selected, plan.text, currentEtag);
+        await replaceRecipe(selected, plan.text, etag);
       } else {
-        if (Object.keys(plan.fields).length > 0) {
-          const response = await patchFrontmatter(selected, plan.fields, currentEtag);
-          currentEtag = response.etag;
-        }
-
-        if (Object.keys(plan.sections).length > 0) {
-          await patchBody(selected, plan.sections, currentEtag);
+        try {
+          await patchRecipe(selected, plan.fields, plan.sections, etag);
+        } catch (error) {
+          if (!(error instanceof ApiError && error.isStale && detail)) throw error;
+          const latest = await fetchRecipe(selected);
+          if (!latest.etag || !canRebasePatch(plan, detail, latest.data)) throw error;
+          // Retry this exact patch once. Never grant the editor a newer tag
+          // for an older working copy, even if another writer wins again.
+          await patchRecipe(selected, plan.fields, plan.sections, latest.etag);
         }
       }
 
@@ -238,22 +272,22 @@ export default function App() {
       );
     } catch (error) {
       if (error instanceof ApiError && error.isStale) {
-        // Refresh the entity tag so a second save can proceed, but keep the
-        // edits. Because every write is a patch, saving again merges this user's
-        // changes on top of the other change.
-        try {
-          const fresh = await fetchRecipe(selected);
-          setEtag(fresh.etag);
-          setDetail(fresh.data);
-        } catch {
-          // The recipe may have been deleted; the notice below still applies.
+        // Never silently rebase a whole-document replacement: it would erase
+        // the other writer's changes, unlike a patch to unrelated fields.
+        if (plan.kind === 'document') {
+          showNotice('page', {
+            kind: 'warning',
+            title: 'This recipe was changed somewhere else',
+            detail: 'Nothing was overwritten. Copy your text, then Revert to load the latest file and merge your edits.',
+          });
+          editorPane.current?.scrollTo({ top: 0, behavior: scrollBehaviour() });
+          return;
         }
-
         showNotice('page', {
           kind: 'warning',
           title: 'This recipe was changed somewhere else',
           detail:
-            'Your edits are still here. Save again to keep both sets of changes, or revert to discard yours.',
+            'Nothing was overwritten. Copy your edits, then Revert to load the latest version and merge them.',
         });
         editorPane.current?.scrollTo({ top: 0, behavior: scrollBehaviour() });
       } else {
@@ -269,6 +303,7 @@ export default function App() {
   }
 
   async function create(slug: string): Promise<void> {
+    if (busy || !canDiscard()) return;
     setBusy(true);
     try {
       await createRecipe(slug, 'draft');
@@ -294,7 +329,7 @@ export default function App() {
         `The published URL changes from /recipes/${selected}/ to /recipes/${to}/. ` +
         'Any existing link to the old URL will break.',
     );
-    if (!confirmed) return;
+    if (!confirmed || !canDiscard()) return;
 
     setBusy(true);
     try {
@@ -317,18 +352,17 @@ export default function App() {
   }
 
   async function remove(): Promise<void> {
-    if (selected === null) return;
-    if (!window.confirm(`Move "${selected}" to the manager trash?`)) return;
+    if (selected === null || etag === null) return;
+    if (!window.confirm(`Move "${selected}" to the manager trash?${dirty ? ' Unsaved edits will be lost.' : ''}`)) return;
 
     setBusy(true);
     try {
-      const { data } = await deleteRecipe(selected);
+      const { data } = await deleteRecipe(selected, etag);
 
       setSelected(null);
       setDetail(null);
-      setForm(null);
+      dispatch({ type: 'load', draft: emptyHistory.present });
       setInitial(null);
-      setSections(null);
       setInitialSections(null);
       setRepairText(null);
       setEtag(null);
@@ -352,11 +386,11 @@ export default function App() {
     setBusy(true);
     try {
       const name = await uploadImage(selected, file);
-      setForm({ ...form, image: name });
+      edit({ form: { ...form, image: name } });
 
       // Refresh only the images list; the form and sections keep their edits.
       const fresh = await fetchRecipe(selected);
-      setDetail(fresh.data);
+      setDetail((current) => current && { ...current, images: fresh.data.images });
 
       showNotice('images', {
         kind: 'ok',
@@ -365,7 +399,7 @@ export default function App() {
       });
     } catch (error) {
       if (error instanceof ApiError && error.code === 'ALREADY_EXISTS') {
-        setForm({ ...form, image: file.name });
+        edit({ form: { ...form, image: file.name } });
         showNotice('images', {
           kind: 'warning',
           title: `${file.name} is already in this recipe`,
@@ -396,7 +430,7 @@ export default function App() {
       // Refresh the image list without replacing the form or the sections, so
       // unsaved edits survive.
       const fresh = await fetchRecipe(selected);
-      setDetail(fresh.data);
+      setDetail((current) => current && { ...current, images: fresh.data.images });
 
       showNotice('images', {
         kind: 'ok',
@@ -410,10 +444,10 @@ export default function App() {
     }
   }
 
-  async function restoreTrashed(name: string): Promise<void> {
+  async function restoreTrashed(name: string, to?: string): Promise<void> {
     setBusy(true);
     try {
-      const { data } = await restoreTrashEntry(name);
+      const { data } = await restoreTrashEntry(name, to);
       await refreshList();
 
       showNotice('trash', {
@@ -491,8 +525,7 @@ export default function App() {
     if (decision.kind === 'ignore') return;
     if (decision.kind === 'confirm' && !window.confirm(decision.message)) return;
 
-    setRawMode(nextRaw);
-    void openRecipe(selected);
+    void loadEditor(selected, nextRaw);
   }
 
   return (
@@ -511,6 +544,7 @@ export default function App() {
               <span>
                 {list.recipes.length} recipe{list.recipes.length === 1 ? '' : 's'}
               </span>
+              <CookbookSettings disabled={busy} onSaved={({ title }) => setInfo({ ...info, title })} />
               <span className="path mono" title={info.contentDir}>
                 {info.contentDir}
               </span>
@@ -527,15 +561,15 @@ export default function App() {
           selected={selected}
           busy={busy}
           notices={notices}
-          onSelect={(slug) => void openRecipe(slug)}
+          onSelect={(slug) => void loadEditor(slug)}
           onCreate={(slug) => void create(slug)}
-          onRestoreTrashEntry={(name) => void restoreTrashed(name)}
+          onRestoreTrashEntry={(name, to) => void restoreTrashed(name, to)}
           onRemoveTrashEntry={(name) => void removeTrashed(name)}
           onEmptyTrash={() => void emptyAllTrash()}
           onDismissNotice={dismissNotice}
         />
 
-        <div className="editor-pane" ref={editorPane}>
+        <div className="editor-pane" ref={editorPane} inert={busy} aria-busy={busy}>
           {fatal !== null && (
             <div className="empty">
               <p>
@@ -560,6 +594,15 @@ export default function App() {
 
                 <div className="editor-actions">
                   {dirty && <span className="badge badge--draft">Unsaved</span>}
+
+                  {!effectiveRawMode && (
+                    <div className="mode-toggle" role="group" aria-label="Edit history">
+                      <button type="button" className="mode-toggle__option" disabled={busy || !history.past.length}
+                        onClick={() => dispatch({ type: 'undo' })}>Undo</button>
+                      <button type="button" className="mode-toggle__option" disabled={busy || !history.future.length}
+                        onClick={() => dispatch({ type: 'redo' })}>Redo</button>
+                    </div>
+                  )}
 
                   <div className="mode-toggle" role="group" aria-label="Editing mode">
                     <button
@@ -592,14 +635,14 @@ export default function App() {
                     type="button"
                     className="button"
                     disabled={busy}
-                    onClick={() => void openRecipe(selected)}
+                    onClick={() => void loadEditor(selected)}
                   >
                     Revert
                   </button>
                   <button
                     type="button"
                     className="button"
-                    disabled={busy}
+                    disabled={busy || etag === null}
                     onClick={() => void remove()}
                   >
                     Delete
@@ -610,7 +653,7 @@ export default function App() {
                     disabled={busy || !dirty}
                     onClick={() => void save()}
                   >
-                    {busy ? 'Saving…' : 'Save'}
+                    Save
                   </button>
                 </div>
               </div>
@@ -665,7 +708,7 @@ export default function App() {
                       notices={notices}
                       onDismissNotice={dismissNotice}
                       imageUrlFor={(name) => imageUrl(detail.slug, name)}
-                      onChange={setForm}
+                      onChange={(form) => edit({ form })}
                       onUpload={(file) => void upload(file)}
                       onRename={(to) => void rename(to)}
                       onDeleteImage={(name) => void removeImage(name)}
@@ -677,11 +720,11 @@ export default function App() {
                       sections={sections}
                       disabled={busy}
                       onChange={(index, content) =>
-                        setSections(
-                          sections.map((section) =>
+                        edit({
+                          sections: sections.map((section) =>
                             section.index === index ? { ...section, content } : section,
                           ),
-                        )
+                        })
                       }
                     />
                   )}

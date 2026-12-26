@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  canRebasePatch,
   computeBodyPatch,
   describePlan,
   hasPendingChanges,
@@ -63,6 +64,19 @@ function state(overrides: Partial<SaveState> = {}): SaveState {
     ...overrides,
   };
 }
+
+test('stale saves retry only disjoint edits, never a changed section layout', () => {
+  const original = { frontmatter: VIEW, body: '## Ingredients' };
+  const fields = { kind: 'patch' as const, fields: { tags: ['dinner'] }, sections: {} };
+  const both = { ...fields, sections: { '0': { kind: 'list' as const, items: ['rice'] } } };
+  const otherTitle = { ...original, frontmatter: { ...VIEW, title: 'New', tags: [...VIEW.tags] } };
+  assert.ok(canRebasePatch(both, original, otherTitle));
+  const newBody = { ...original, body: '## Notes\n\n## Ingredients' };
+  assert.ok(canRebasePatch(fields, original, newBody));
+  assert.equal(canRebasePatch(both, original, newBody), false);
+  assert.equal(canRebasePatch(fields, original, { ...original, frontmatter: { ...VIEW, tags: [] } }), false);
+  assert.equal(canRebasePatch(fields, original, { ...original, frontmatter: null }), false);
+});
 
 test('nothing selected plans nothing', () => {
   assert.deepEqual(planSave(state({ selected: false })), { kind: 'idle' });
